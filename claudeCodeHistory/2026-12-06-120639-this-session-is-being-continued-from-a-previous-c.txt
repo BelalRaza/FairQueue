@@ -1,0 +1,2479 @@
+▗ ▗   ▖ ▖  Claude Code v2.1.337
+           Opus 5.5 · Claude Pro
+ ▘▘   ▝▝   ~/Desktop/task
+
+
+⏺ I have what I need, so I'm writing the README now: evaluator commands first,
+  then architecture and flow, with Mermaid diagrams and markers where your
+  images would help. · summary
+
+  Called ccd_turn (ctrl+o to expand)
+
+⏺ Write(README.md)
+  ⎿  Couldn't write file
+  ⎿  Read tests/test_phase5_cron.py (67 lines)
+  ⎿  Referenced file tests/test_phase4_dag.py
+  ⎿  Read app/worker/main.py (258 lines)
+  ⎿  Read app/models.py (192 lines)
+  ⎿  Read app/core/propagation.py (131 lines)
+  ⎿  Skills restored (push-as-me)
+
+  Read 1 file, ran 5 shell commands (ctrl+o to expand)
+
+⏺ Quick update: I've checked the test count (83) and the test names against the
+  code. Now I'm writing the new README, then I'll run every demo command against
+  the live stack.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Write(README.md)
+  ⎿  Added 640 lines, removed 65 lines
+        1 -# FairQueue: a distributed job scheduler (FastAPI + MongoDB)  
+        1 +# FairQueue: a distributed, multi-tenant job scheduler (FastAP
+          +I + MongoDB)                                                  
+        2 
+        3 -> **Status: Phase 2 (leases, fencing, recovery, retries, DLQ, 
+          -cancel).** Jobs survive worker                                
+        4 -> crashes (the lease expires and another worker retries the jo
+          -b), zombie workers can't overwrite                            
+        5 -> results, failures back off and end in the dead-letter queue,
+          - and jobs can be canceled and replayed.                       
+        6 -> Workflows, cron, listing and stats arrive in later phases; s
+          -ee *Known limitations* (kept honest).                         
+        3 +FairQueue runs background jobs for several tenants on a pool o
+          +f independent worker processes.                               
+        4 +**MongoDB is the only shared state.** There is no Redis, no me
+          +ssage broker, no queue library, and no                        
+        5 +leader. Workers never talk to each other.                     
+        6 
+        8 -## Run it (one command)                                       
+        7 +| Guarantee | How | Proof (a test against real MongoDB) |     
+        8 +|---|---|---|                                                 
+        9 +| Two workers never hold the same job | one atomic `find_one_a
+          +nd_update` inside a short transaction | 50 concurrent claimers
+          + × 20 rounds: no duplicate, no missing job |                  
+       10 +| A crashed worker's job is finished by another worker | lease
+          +s timed by the **database clock**; every worker recovers expir
+          +ed ones | a real worker process is `SIGKILL`ed mid-job |      
+       11 +| A frozen ("zombie") worker can't overwrite a result | a **fe
+          +ncing token** checked inside every worker write | the zombie's
+          + heartbeat, complete and fail are all rejected |              
+       12 +| Tenants share workers by weight (1 : 1 : 3) | virtual-time f
+          +air queueing; its state is one document, changed only in the c
+          +laim transaction | 1,000 claims → **20.0 / 20.0 / 60.0 %** |  
+       13 +| Failures retry with backoff, then land in a replayable DLQ |
+          + exponential backoff with jitter; the last 10 errors are kept 
+          +| retry, timeout, DLQ and double-replay tests |               
+       14 +| Workflow children run only after all their parents succeed |
+          + an atomic unblock per child, plus a cascade cancel that repai
+          +rs itself after a crash | two parents finishing at the same mo
+          +ment × 20 rounds |                                            
+       15 +| One job per cron tick, even with 3 workers | a unique index 
+          +on (schedule, tick), then compare-and-set | 3 racing scheduler
+          +s × 20 ticks |                                                
+       16 
+       17 +**83 tests, all run inside Docker against MongoDB 7.0.** Desig
+          +n details: [ARCHITECTURE.md](ARCHITECTURE.md).                
+       18 +Algorithms and `explain()` output: [DSA.md](DSA.md). What the 
+          +AI got wrong and how it was caught:                           
+       19 +[docs/03-decision-log.md](docs/03-decision-log.md).           
+       20 +                                                              
+       21 +---                                                           
+       22 +                                                              
+       23 +## Contents                                                   
+       24 +1. [For the evaluator: run it in 3 commands](#1-for-the-evalua
+          +tor-run-it-in-3-commands)                                     
+       25 +2. [Guided demo: every feature, copy-paste](#2-guided-demo-eve
+          +ry-feature-copy-paste)                                        
+       26 +3. [Architecture](#3-architecture)                            
+       27 +4. [The flow of a job, step by step](#4-the-flow-of-a-job-step
+          +-by-step)                                                     
+       28 +5. [How each guarantee is implemented](#5-how-each-guarantee-i
+          +s-implemented)                                                
+       29 +6. [API reference](#6-api-reference)                          
+       30 +7. [Configuration](#7-configuration)                          
+       31 +8. [Tests: what proves what](#8-tests-what-proves-what)       
+       32 +9. [Assumptions](#9-assumptions)                              
+       33 +10. [Known limitations](#10-known-limitations)                
+       34 +11. [Decision notes: what the AI got wrong](#11-decision-notes
+          +-what-the-ai-got-wrong)                                       
+       35 +12. [Repository layout](#12-repository-layout)                
+       36 +                                                              
+       37 +---                                                           
+       38 +                                                              
+       39 +## 1. For the evaluator: run it in 3 commands                 
+       40 +                                                              
+       41 +**Requirements:** Docker with Compose v2 (check with `docker c
+          +ompose version`), port 8000 free, and                         
+       42 +`curl`. The demo commands use `python3` only to pull ids out o
+          +f JSON. **No `.env` file is needed**,                         
+       43 +because every setting has a default.                          
+       44 +                                                              
+       45 +**1. Start everything.** This starts MongoDB (a single-node re
+          +plica set that initializes itself), a                         
+       46 +one-shot seed, the API, and 3 workers:                        
+       47 +                                                              
+       48  ```bash
+       11 -docker compose up --build                                     
+       49 +docker compose up --build -d                                  
+       50  ```
+       51 
+       14 -No `.env` is needed: every setting has a default in `docker-co
+          -mpose.yml`. To override settings,                             
+       15 -`cp .env.example .env` and edit it.                           
+       52 +**2. Check that it is healthy.** The first start takes about 2
+          +0 s while MongoDB initializes.                                
+       53 
+       17 -Check health:                                                 
+       18 -                                                              
+       54  ```bash
+       55  curl -s localhost:8000/health
+       56  ```
+       57 
+       23 -## Demo tenants                                               
+       58 +Expected: `{"status":"ok","api":"up","db":"up"}`. Interactive 
+          +API docs: <http://localhost:8000/docs>.                       
+       59 
+       60 +**3. Run the whole test suite.** The tests run inside Docker a
+          +gainst a separate `scheduler_test`                            
+       61 +database, so the demo data is untouched. This takes a few minu
+          +tes.                                                          
+       62 +                                                              
+       63 +```bash                                                       
+       64 +docker compose run --rm --build tests                         
+       65 +```                                                           
+       66 +                                                              
+       67 +Expected last line: `83 passed`. To also see the measurements 
+          +the tests print (`[R9]` fairness shares,                      
+       68 +`[R7]` contention, `[R6]` stall, `[crash]` reclaim time), add 
+          +`-s`:                                                         
+       69 +`docker compose run --rm tests pytest -q -s`.                 
+       70 +                                                              
+       71 +### Demo tenants and API keys                                 
+       72 +                                                              
+       73 +Every request needs an `X-API-Key` header. The seed creates th
+          +ree tenants with different fairness                           
+       74 +weights:                                                      
+       75 +                                                              
+       76  | Tenant | Weight | `X-API-Key` |
+       77  |---|---|---|
+       78  | alpha | 1 | `dk_alpha_7f3a9c2e51b84d60` |
+       79  | beta | 1 | `dk_beta_2c81e4f90a6d3b17` |
+       80  | gamma | 3 | `dk_gamma_94b0d6a3e7c25f18` |
+       81 
+       31 -These are **demo fixtures, not secrets**. They are stored in M
+          -ongoDB as SHA-256 hashes, never in                            
+       32 -plain text.                                                   
+       82 +These are **demo fixtures, not secrets**. MongoDB stores them 
+          +only as SHA-256 hashes.                                       
+       83 
+       34 -## Try it: one job end to end                                 
+       84 +### Other useful commands                                     
+       85 
+       86 +| What | Command |                                            
+       87 +|---|---|                                                     
+       88 +| See the containers | `docker compose ps` |                  
+       89 +| Follow API and worker logs | `docker compose logs -f api wor
+          +ker` |                                                        
+       90 +| Kill one worker (crash demo) | `docker kill -s SIGKILL sched
+          +uler-worker-2` ([demo 2.3](#23-kill-the-worker-that-is-running
+          +-a-job) shows how to kill the one running *your* job) |       
+       91 +| Bring a killed worker back | `docker compose up -d` |       
+       92 +| Run one test file | `docker compose run --rm tests pytest -q
+          + tests/test_phase3_fairness.py` |                             
+       93 +| Stop | `docker compose down` |                              
+       94 +| Stop and wipe all data | `docker compose down -v` |         
+       95 +| The same with make | `make up`, `make test`, `make logs`, `m
+          +ake kill-worker`, `make reset` |                              
+       96 +                                                              
+       97 +---                                                           
+       98 +                                                              
+       99 +## 2. Guided demo: every feature, copy-paste                  
+      100 +                                                              
+      101 +Set the keys and a small helper once in your shell:           
+      102 +                                                              
+      103  ```bash
+       37 -curl -s -X POST localhost:8000/jobs -H 'X-API-Key: dk_alpha_7f
+          -3a9c2e51b84d60' \                                             
+       38 -  -H 'Content-Type: application/json' -d '{"type":"echo","payl
+          -oad":{"hello":"world"}}'                                      
+      104 +A=dk_alpha_7f3a9c2e51b84d60; B=dk_beta_2c81e4f90a6d3b17; G=dk_
+          +gamma_94b0d6a3e7c25f18                                        
+      105 +jid() { python3 -c 'import sys,json; print(json.load(sys.stdin
+          +)["id"])'; }                                                  
+      106 +show() { curl -s localhost:8000/jobs/$1 -H "X-API-Key: ${2:-$A
+          +}" | python3 -c 'import sys,json; d=json.load(sys.stdin); prin
+          +t({k: d.get(k) for k in ("status","attempts","fencing_token","
+          +worker_id","result","last_error","canceled_by")})'; }         
+      107  ```
+      108 
+       41 -Copy the `id` from the reply, then:                           
+      109 +<!-- IMAGE: docs/images/demo-normal-run.png (terminal: submit,
+          + then show -> succeeded) -->                                  
+      110 
+      111 +### 2.1 Normal run: submit a job and read its result          
+      112 +                                                              
+      113  ```bash
+       44 -curl -s localhost:8000/jobs/<id> -H 'X-API-Key: dk_alpha_7f3a9
+          -c2e51b84d60'                                                  
+      114 +J=$(curl -s -X POST localhost:8000/jobs -H "X-API-Key: $A" -H 
+          +'Content-Type: application/json' \                            
+      115 +      -d '{"type":"echo","payload":{"hello":"world"}}' | jid);
+          + echo $J                                                      
+      116 +sleep 2; show $J                                              
+      117  ```
+      118 
+       47 -`status` becomes `succeeded` and `result` equals the payload, 
+          -usually within a second.                                      
+      119 +You should see `status: succeeded`, `result: {'hello': 'world'
+          +}`, `attempts: 1`, `fencing_token: 1`,                        
+      120 +and the `worker_id` that ran the job.                         
+      121 
+       49 -Built-in job types: `echo` (returns the payload), `sleep` (`{"
+          -seconds": n}`), `fail` (always                                
+       50 -fails; `{"permanent": true}` sends it straight to the dead-let
+          -ter state), `flaky`                                           
+       51 -(`{"failure_rate": 0.5}`).                                    
+      122 +Built-in job types:                                           
+      123 +- `echo` returns its payload.                                 
+      124 +- `sleep` waits for `{"seconds": n}`.                         
+      125 +- `fail` always fails; `{"permanent": true}` skips the retries
+          +.                                                             
+      126 +- `flaky` fails with probability `{"failure_rate": 0.5}`.     
+      127 
+       53 -**Delivery guarantee for handler authors:** a handler runs *at
+          - least once* and *at most one result                          
+       54 -is saved*. A worker that loses its lease (crash, freeze, netwo
+          -rk cut) may have started your                                 
+       55 -handler, and another worker will run it again. Make handlers i
+          -dempotent.                                                    
+      128 +### 2.2 Tenant isolation and errors                           
+      129 
+       57 -## Cancel, dead-letter queue, replay                          
+      130 +```bash                                                       
+      131 +curl -s localhost:8000/jobs/$J -H "X-API-Key: $B"; echo     # 
+          +another tenant: 404, same as a missing job                    
+      132 +curl -s localhost:8000/jobs/$J; echo                          
+          +# no key: 401                                                 
+      133 +curl -s -X POST localhost:8000/jobs -H "X-API-Key: $A" -H 'Con
+          +tent-Type: application/json' \                                
+      134 +     -d '{"type":"echo","priority":10}'; echo                 
+          +# bad input: 422 with per-field details                       
+      135 +```                                                           
+      136 
+      137 +Every error has the same shape: `{"error": {"code", "message",
+          + "details"}}`.                                                
+      138 +                                                              
+      139 +<!-- IMAGE: docs/images/demo-killed-worker.png (docker kill, t
+          +hen the job finished by another worker with attempts 2) -->   
+      140 +                                                              
+      141 +### 2.3 Kill the worker that is running a job                 
+      142 +                                                              
+      143 +Start a 20-second job, find the worker that holds it, and `SIG
+          +KILL` exactly that container:                                 
+      144 +                                                              
+      145  ```bash
+       60 -curl -s -X POST localhost:8000/jobs/<id>/cancel -H 'X-API-Key:
+          - dk_alpha_7f3a9c2e51b84d60'                                   
+       61 -curl -s localhost:8000/dlq -H 'X-API-Key: dk_alpha_7f3a9c2e51b
+          -84d60'            # ?limit=&cursor=                           
+       62 -curl -s -X POST localhost:8000/dlq/<id>/replay -H 'X-API-Key: 
+          -dk_alpha_7f3a9c2e51b84d60'                                    
+      146 +J=$(curl -s -X POST localhost:8000/jobs -H "X-API-Key: $A" -H 
+          +'Content-Type: application/json' \                            
+      147 +      -d '{"type":"sleep","payload":{"seconds":20}}' | jid)   
+      148 +sleep 2; W=$(curl -s localhost:8000/jobs/$J -H "X-API-Key: $A"
+          + | python3 -c 'import sys,json; print(json.load(sys.stdin)["wo
+          +rker_id"])')                                                  
+      149 +echo "held by $W"; docker kill -s SIGKILL "${W%-*}"     # work
+          +er_id is <container hostname>-<suffix>                        
+      150  ```
+      151 
+       65 -- Cancel: `pending` → `canceled` now (200); `running` → cancel
+          - requested, the worker stops it at its                        
+       66 -  next heartbeat (202); already finished → 409.               
+       67 -- Replay: `dead` → `pending` with attempts reset; error histor
+          -y and fencing token are kept. A job                           
+       68 -  that is not dead (including a second replay) → 409.         
+      152 +With the default 30 s lease, another worker reclaims the job a
+          +bout 30–32 s later and runs it to the end                     
+      153 +(20 s more). Check after about a minute:                      
+      154 
+       70 -## Errors                                                     
+      155 +```bash                                                       
+      156 +show $J                                                       
+      157 +```                                                           
+      158 
+       72 -Every error uses one shape: `{"error": {"code", "message", "de
+          -tails"}}`.                                                    
+       73 -- 401 `unauthorized`: missing or wrong `X-API-Key`.           
+       74 -- 404 `not_found`: unknown id, invalid id, or another tenant's
+          - job (the three look identical).                              
+       75 -- 422 `validation_error`: bad body; `details` lists each field
+          - problem.                                                     
+       76 -- 503 `db_unavailable` with `Retry-After: 2`: MongoDB is unrea
+          -chable. If the server was never                               
+       77 -  reached (`details.reason` = `ServerSelectionTimeoutError`) n
+          -othing was created. If the connection                         
+       78 -  dropped mid-request, the job may exist; until `Idempotency-K
+          -ey` lands, check before retrying.                             
+      159 +The final state is `succeeded` with `attempts: 2`, `fencing_to
+          +ken: 2`, and a different `worker_id`.                         
+      160 +`GET /jobs/$J` also lists the error `lease expired (held by <d
+          +ead worker>)`. Bring the worker back with                     
+      161 +`docker compose up -d`.                                       
+      162 
+       80 -## Tests (real MongoDB, inside Docker)                        
+      163 +**Graceful variant:** `docker stop "${W%-*}"` sends SIGTERM in
+          +stead. The worker stops claiming, gives                       
+      164 +the running job up to 25 s to finish, and otherwise hands it b
+          +ack with the attempt refunded.                                
+      165 
+      166 +### 2.4 A zombie worker can't overwrite the result            
+      167 +                                                              
+      168 +A frozen worker can't be produced reliably by hand, so this de
+          +mo is a test:                                                 
+      169 +                                                              
+      170  ```bash
+       83 -docker compose run --rm --build tests      # or: make test    
+      171 +docker compose run --rm tests pytest -v tests/test_phase2_leas
+          +es_and_failures.py -k "zombie or expired_worker_write"        
+      172  ```
+      173 
+       86 -Tests use a separate `scheduler_test` database, so they never 
+          -touch the demo data.                                          
+      174 +What the test does:                                           
+      175 +1. Worker A claims a job (token 1), then freezes until its lea
+          +se expires.                                                   
+      176 +2. The job is retried, and worker B claims it (token 2).      
+      177 +3. A's heartbeat, complete and fail are all rejected, both whi
+          +le B is running and after B finishes.                         
+      178 
+       88 -## Kill one worker on purpose (crash-recovery demo)           
+      179 +B's result stays. A second test covers the gap after A's lease
+          + expired but before anyone reclaimed the                      
+      180 +job: A's writes are rejected there too.                       
+      181 
+      182 +<!-- IMAGE: docs/images/demo-fair-sharing.png (stats after the
+          + burst: gamma about 3x alpha and beta) -->                    
+      183 +                                                              
+      184 +### 2.5 Fair sharing between tenants (weights 1 : 1 : 3)      
+      185 +                                                              
+      186 +Give every tenant the same backlog of half-second jobs, wait a
+          + few seconds, then compare how many each                      
+      187 +tenant got through:                                           
+      188 +                                                              
+      189  ```bash
+       91 -docker kill -s SIGKILL scheduler-worker-2                     
+      190 +for k in $A $B $G; do for i in $(seq 1 60); do                
+      191 +  curl -s -o /dev/null -X POST localhost:8000/jobs -H "X-API-K
+          +ey: $k" -H 'Content-Type: application/json' \                 
+      192 +       -d '{"type":"sleep","payload":{"seconds":0.5}}'; done; 
+          +done                                                          
+      193 +sleep 8                                                       
+      194 +for k in $A $B $G; do curl -s localhost:8000/stats -H "X-API-K
+          +ey: $k" | python3 -c 'import sys,json; d=json.load(sys.stdin);
+          + print(d["tenant_id"], "succeeded:", d["counts"]["succeeded"],
+          + "pending:", d["counts"]["pending"])'; done                   
+      195  ```
+      196 
+       94 -That worker may be idle. To kill **the worker running a given 
+          -job**: its `worker_id` is                                     
+       95 -`<container hostname>-<suffix>`, and Docker accepts the hostna
+          -me as a container id:                                         
+      197 +While all three have a backlog, gamma completes about 3 times 
+          +as many jobs as alpha or beta, even                           
+      198 +though every tenant submitted the same amount. (Earlier demo j
+          +obs also show up in alpha's count.) Here                      
+      199 +is the exact 1,000-claim measurement:                         
+      200 
+      201  ```bash
+       98 -curl -s localhost:8000/jobs/<id> -H 'X-API-Key: dk_alpha_7f3a9
+          -c2e51b84d60'   # read "worker_id"                             
+       99 -docker kill -s SIGKILL <the part of worker_id before the last 
+          -dash>                                                         
+      202 +docker compose run --rm tests pytest -q -s tests/test_phase3_f
+          +airness.py -k weights                                         
+      203  ```
+      204 
+      102 -With the default 30 s lease, another worker picks the job up a
+          -bout 30–32 s later (measured: 32 s),                          
+      103 -with `attempts` and `fencing_token` both one higher. `docker c
+          -ompose up -d` brings the killed worker                        
+      104 -back. `docker stop <same id>` instead sends SIGTERM: the worke
+          -r gets up to 25 s to finish, then hands                       
+      105 -the job back with the attempt refunded.                       
+      205 +<!-- IMAGE: docs/images/demo-dlq-replay.png (fail -> dead with
+          + 3 errors -> replay 200 -> second replay 409) -->             
+      206 
+      107 -## Known limitations                                          
+      108 -- No `GET /jobs` list, schedules, workflows or stats endpoints
+          - yet.                                                         
+      109 -- Claim contention: every claim writes the one fairness docume
+          -nt, so concurrent claims are                                  
+      110 -  serialized. Correct under 50 concurrent claimers (20/20 roun
+          -ds, no duplicates, no missing jobs),                          
+      111 -  but at that load about 86% of claim transactions abort and r
+          -etry (~85 claims/s). With 3                                   
+      112 -  workers contention should be far lower; that is measured in 
+          -Phase 3, not assumed here.                                    
+      113 -- If a worker dies between finishing a job and marking its out
+          -come delivered, the flag stays                                
+      114 -  unmarked until replay or the Phase 4 repair loop. Harmless n
+          -ow (no job has children yet).                                 
+      115 -- No `Idempotency-Key` yet (Phase 3/4): retrying a `POST /jobs
+          -` after a 503 or a timeout may create                         
+      116 -  a second job.                                               
+      207 +### 2.6 Retry, dead-letter queue, replay                      
+      208 +                                                              
+      209 +```bash                                                       
+      210 +J=$(curl -s -X POST localhost:8000/jobs -H "X-API-Key: $A" -H 
+          +'Content-Type: application/json' \                            
+      211 +      -d '{"type":"fail","max_attempts":3}' | jid)            
+      212 +sleep 8; show $J            # dead after 3 attempts (backoff a
+          +bout 1-2 s, then 2-4 s)                                       
+      213 +curl -s "localhost:8000/dlq?limit=1" -H "X-API-Key: $A" | pyth
+          +on3 -m json.tool | grep -A4 '"errors"'                        
+      214 +curl -s -o /dev/null -w "replay: %{http_code}\n" -X POST local
+          +host:8000/dlq/$J/replay -H "X-API-Key: $A"   # 200            
+      215 +curl -s -o /dev/null -w "replay: %{http_code}\n" -X POST local
+          +host:8000/dlq/$J/replay -H "X-API-Key: $A"   # 409            
+      216 +```                                                           
+      217 +                                                              
+      218 +The DLQ entry keeps the last 10 errors (`at`, `worker_id`, `at
+          +tempt`, `message`). A replay puts the job                     
+      219 +back to `pending` with its attempts reset. The fencing token k
+          +eeps growing and is never reset. A second                     
+      220 +replay returns 409 and creates no extra work.                 
+      221 +                                                              
+      222 +### 2.7 Cancel                                                
+      223 +                                                              
+      224 +```bash                                                       
+      225 +J=$(curl -s -X POST localhost:8000/jobs -H "X-API-Key: $A" -H 
+          +'Content-Type: application/json' \                            
+      226 +      -d '{"type":"sleep","payload":{"seconds":30}}' | jid); s
+          +leep 2                                                        
+      227 +curl -s -o /dev/null -w "cancel: %{http_code}\n" -X POST local
+          +host:8000/jobs/$J/cancel -H "X-API-Key: $A"  # 202 (running)  
+      228 +sleep 11; show $J                                             
+          +                                                # canceled    
+      229 +curl -s -o /dev/null -w "cancel: %{http_code}\n" -X POST local
+          +host:8000/jobs/$J/cancel -H "X-API-Key: $A"  # 409            
+      230 +```                                                           
+      231 +                                                              
+      232 +- A pending job is canceled at once (200).                    
+      233 +- A running job is stopped by its worker at the next heartbeat
+          +, at most 10 s later (202).                                   
+      234 +- A finished job returns 409.                                 
+      235 +                                                              
+      236 +<!-- IMAGE: docs/images/demo-workflow.png (extract dead -> loa
+          +d canceled_by extract, audit succeeded) -->                   
+      237 +                                                              
+      238 +### 2.8 Workflow with a failed parent                         
+      239 +                                                              
+      240 +`extract` fails permanently. `load` uses the default policy (`
+          +cancel`); `audit` uses `continue`.                            
+      241 +                                                              
+      242 +```bash                                                       
+      243 +WF=$(curl -s -X POST localhost:8000/workflows -H "X-API-Key: $
+          +A" -H 'Content-Type: application/json' -d '{"jobs":[          
+      244 +  {"key":"extract","type":"fail","payload":{"permanent":true}}
+          +,                                                             
+      245 +  {"key":"load","type":"echo","depends_on":["extract"]},      
+      246 +  {"key":"audit","type":"echo","payload":{"ran":"anyway"},"dep
+          +ends_on":["extract"],"on_parent_failure":"continue"}]}')      
+      247 +sleep 3                                                       
+      248 +for k in extract load audit; do echo -n "$k: "; show $(echo "$
+          +WF" | python3 -c "import sys,json; print(json.load(sys.stdin)[
+          +'jobs']['$k']['id'])"); done                                  
+      249 +```                                                           
+      250 +                                                              
+      251 +You should see `extract` as `dead`, `load` as `canceled` with 
+          +`canceled_by` set to extract's id, and                        
+      252 +`audit` as `succeeded`. A workflow with a loop is rejected, an
+          +d the error shows the loop's path:                            
+      253 +                                                              
+      254 +```bash                                                       
+      255 +curl -s -X POST localhost:8000/workflows -H "X-API-Key: $A" -H
+          + 'Content-Type: application/json' \                           
+      256 +     -d '{"jobs":[{"key":"a","type":"echo","depends_on":["b"]}
+          +,{"key":"b","type":"echo","depends_on":["a"]}]}'; echo        
+      257 +```                                                           
+      258 +                                                              
+      259 +A single job can depend on existing jobs too: `POST /jobs` wit
+          +h `"depends_on": ["<job id>", ...]`.                          
+      260 +                                                              
+      261 +### 2.9 Duplicate-safe submit (Idempotency-Key)               
+      262 +                                                              
+      263 +```bash                                                       
+      264 +for body in '{"type":"echo","payload":{"n":42}}' '{"type":"ech
+          +o","payload":{"n":42}}' '{"type":"echo","payload":{"n":43}}'; 
+          +do                                                            
+      265 +  curl -s -o /dev/null -w "%{http_code}\n" -X POST localhost:8
+          +000/jobs -H "X-API-Key: $A" \                                 
+      266 +       -H 'Idempotency-Key: order-42' -H 'Content-Type: applic
+          +ation/json' -d "$body"; done                                  
+      267 +```                                                           
+      268 +                                                              
+      269 +This prints `201` (created), `200` (the same job returned agai
+          +n), and `409` (the same key with a                            
+      270 +different body). Run it a second time and the first line is `2
+          +00` too.                                                      
+      271 +                                                              
+      272 +### 2.10 Cron schedule                                        
+      273 +                                                              
+      274 +```bash                                                       
+      275 +curl -s -X POST localhost:8000/schedules -H "X-API-Key: $A" -H
+          + 'Content-Type: application/json' \                           
+      276 +     -d '{"name":"every-minute","cron":"* * * * *","job":{"typ
+          +e":"echo","payload":{"from":"cron"}}}'; echo                  
+      277 +sleep 70                                                      
+      278 +curl -s "localhost:8000/jobs?limit=50" -H "X-API-Key: $A" | py
+          +thon3 -c 'import sys,json; print("cron jobs:", sum(j["payload"
+          +]=={"from":"cron"} for j in json.load(sys.stdin)["items"]))'  
+      279 +```                                                           
+      280 +                                                              
+      281 +The schedule creates exactly one job per minute, even though a
+          +ll 3 workers run the cron loop. Turn it                       
+      282 +off with `PATCH /schedules/{id}` and `{"enabled": false}`, or 
+          +remove it with `DELETE /schedules/{id}`.                      
+      283 +The "one job per tick under a race" and "one catch-up after do
+          +wntime" cases are proven by                                   
+      284 +`tests/test_phase5_cron.py`.                                  
+      285 +                                                              
+      286 +---                                                           
+      287 +                                                              
+      288 +## 3. Architecture                                            
+      289 +                                                              
+      290 +<!-- IMAGE (optional, can replace the Mermaid diagram below): 
+          +docs/images/architecture.png -->                              
+      291 +                                                              
+      292 +```mermaid                                                    
+      293 +flowchart LR                                                  
+      294 +    C["Client<br/>(X-API-Key)"] -->|HTTP| API["API: FastAPI on
+          + :8000<br/>auth, validate, insert, read"]                     
+      295 +    API -->|"insert / read / cancel / replay"| DB[("MongoDB 7<
+          +br/>single-node replica set<br/>tenants, jobs, schedules,<br/>
+          +scheduler_state")]                                            
+      296 +    subgraph Workers["3 worker containers: same image, no know
+          +ledge of each other"]                                         
+      297 +      W1[worker-1]                                            
+      298 +      W2[worker-2]                                            
+      299 +      W3[worker-3]                                            
+      300 +    end                                                       
+      301 +    W1 <-->|"claim, heartbeat, finish"| DB                    
+      302 +    W2 <--> DB                                                
+      303 +    W3 <--> DB                                                
+      304 +    S["seed (runs once)"] --> DB                              
+      305 +```                                                           
+      306 +                                                              
+      307 +**The whole design rests on one idea: every guarantee is a sin
+          +gle-document conditional update, and                          
+      308 +the update's filter carries the rule.** MongoDB makes a write 
+          +to one document atomic. If each rule                          
+      309 +lives inside one update's filter, no locks, no leader election
+          + and no coordinator are needed.                               
+      310 +                                                              
+      311 +| Guarantee | The filter that enforces it |                   
+      312 +|---|---|                                                     
+      313 +| Only one worker claims a job | `{tenant_id, status: "pending
+          +", run_at <= now}` plus a sort: the first update wins, and eve
+          +ry other update matches nothing |                             
+      314 +| A worker that lost its lease can't write | `{_id, fence: <my
+          + token>, status: "running", lease_until > $$NOW}` |           
+      315 +| An expired lease is recovered exactly once | `{_id, fence: F
+          +, status: "running", lease_until <= $$NOW}`, the exact complem
+          +ent of the line above |                                       
+      316 +| A child is unblocked exactly once | one update removes the p
+          +arent from `waiting_on` and switches `blocked → pending` when 
+          +the list becomes empty |                                      
+      317 +| A job is replayed once | `{status: "dead", fence: F, propaga
+          +ted: true}` |                                                 
+      318 +| One job per idempotency key or cron tick | a unique index | 
+      319 +                                                              
+      320 +### Inside each worker process                                
+      321 +                                                              
+      322 +```mermaid                                                    
+      323 +flowchart TB                                                  
+      324 +    subgraph Worker["worker process: asyncio, one job at a tim
+          +e"]                                                           
+      325 +      L["job loop<br/>claim → run → fenced finish → deliver th
+          +e outcome to children"]                                       
+      326 +      H["heartbeat task<br/>every 10 s while a job runs"]     
+      327 +      M["maintenance loop, every 1 s<br/>recover expired lease
+          +s, repair undelivered outcomes,<br/>recheck new children"]    
+      328 +      CR["cron loop, every 1 s<br/>create due tick jobs, advan
+          +ce schedules"]                                                
+      329 +    end                                                       
+      330 +```                                                           
+      331 +                                                              
+      332 +Maintenance and cron run in **every** worker, not in a separat
+          +e scheduler service. A single surviving                       
+      333 +worker keeps the whole system working, so there is no single p
+          +oint of failure.                                              
+      334 +                                                              
+      335 +### Data model                                                
+      336 +                                                              
+      337 +| Collection | Holds | Key fields |                           
+      338 +|---|---|---|                                                 
+      339 +| `tenants` | one document per tenant | `_id`, `weight`, `api_
+          +key_hash` (SHA-256) |                                         
+      340 +| `jobs` | every job, past and present | `tenant_id`, `status`
+          +, `priority`, `run_at`, `fence`, `lease_until`, `attempts`, `e
+          +rrors` (at most 10), `parents`, `waiting_on`, `on_parent_failu
+          +re`, `propagated`, `needs_reconcile` |                        
+      341 +| `schedules` | cron schedules | `cron`, the `job` template, `
+          +enabled`, `next_run_at` |                                     
+      342 +| `scheduler_state` | **one** document holding the fairness st
+          +ate | `vclock`, `vtime: {tenant: virtual time}` |             
+      343 +                                                              
+      344 +Claims use a **partial index** that holds only waiting jobs: `
+          +{tenant_id: 1, priority: -1, run_at: 1, _id: 1}`              
+      345 +where `status = "pending"`. The index's key order is the claim
+          +'s sort order, so a claim reads the first                     
+      346 +matching entry and stops. Measured on 200,000 jobs: **1 key an
+          +d 1 document examined**, with no sort                         
+      347 +stage and no collection scan ([DSA.md §6.1](DSA.md)).         
+      348 +                                                              
+      349 +---                                                           
+      350 +                                                              
+      351 +## 4. The flow of a job, step by step                         
+      352 +                                                              
+      353 +### 4.1 Lifecycle                                             
+      354 +                                                              
+      355 +<!-- IMAGE (optional, can replace the Mermaid diagram below): 
+          +docs/images/job-lifecycle.png -->                             
+      356 +                                                              
+      357 +```mermaid                                                    
+      358 +stateDiagram-v2                                               
+      359 +    [*] --> pending: POST /jobs (no parents)                  
+      360 +    [*] --> blocked: POST /jobs with depends_on, or a workflow
+      361 +    blocked --> pending: the last parent finished OK (or faile
+          +d, with policy continue)                                      
+      362 +    blocked --> canceled: a parent failed (policy cancel), or 
+          +a cancel request                                              
+      363 +    pending --> running: claimed (fence +1, attempts +1, lease
+          + on the DB clock)                                             
+      364 +    pending --> canceled: cancel request (200)                
+      365 +    running --> succeeded: the handler returned (fenced write)
+      366 +    running --> pending: failed, timed out or lease expired, a
+          +ttempts left (backoff)                                        
+      367 +    running --> pending: SIGTERM release (attempt refunded)   
+      368 +    running --> dead: attempts used up, or PermanentError     
+      369 +    running --> canceled: cancel request (202), applied at the
+          + next heartbeat or at lease expiry                            
+      370 +    dead --> pending: POST /dlq/{id}/replay (attempts reset, f
+          +ence kept)                                                    
+      371 +    succeeded --> [*]                                         
+      372 +    canceled --> [*]                                          
+      373 +```                                                           
+      374 +                                                              
+      375 +### 4.2 Submit (API)                                          
+      376 +                                                              
+      377 +1. The API hashes the `X-API-Key` and looks it up. A missing o
+          +r unknown key → 401.                                          
+      378 +2. Pydantic validates the body. Bad input → 422 with per-field
+          + details.                                                     
+      379 +3. `run_at` and `delay_seconds` are measured on the **database
+          + clock**. The API reads that clock with                       
+      380 +   the `hello` command, never from its own machine's clock.   
+      381 +4. With `depends_on`, every parent must be an existing job of 
+          +the same tenant (otherwise 422). The job                      
+      382 +   is inserted as `blocked`, with `needs_reconcile: true` **in
+          + the same insert**. The API then rechecks                     
+      383 +   the parents (one may have finished already) and clears the 
+          +marker. If the API dies in between,                           
+      384 +   maintenance does the recheck.                              
+      385 +5. With an `Idempotency-Key`, a unique index decides the winne
+          +r. A repeat returns the original job                          
+      386 +   (200), and the same key with a different body returns 409. 
+      387 +                                                              
+      388 +### 4.3 Claim (worker): one transaction                       
+      389 +                                                              
+      390 +<!-- IMAGE (optional, can replace the Mermaid diagram below): 
+          +docs/images/claim-sequence.png -->                            
+      391 +                                                              
+      392 +```mermaid                                                    
+      393 +sequenceDiagram                                               
+      394 +    participant W as Worker                                   
+      395 +    participant DB as MongoDB                                 
+      396 +    W->>DB: hello → now (the DB clock)                        
+      397 +    W->>DB: start transaction (snapshot read, majority write) 
+      398 +    W->>DB: read scheduler_state and tenant weights           
+      399 +    Note over W: rank tenants by virtual start time S = max(vt
+          +ime[t], vclock)                                               
+      400 +    loop tenants in fairness order, until one has a ready job 
+      401 +      W->>DB: find_one_and_update(pending, run_at ≤ now, sort 
+          +priority desc, run_at asc)<br/>→ running, fence +1, lease_unti
+          +l = $$NOW + 30 s                                              
+      402 +    end                                                       
+      403 +    W->>DB: update scheduler_state: vtime[t] = S + 1/weight (w
+          +ritten LAST)                                                  
+      404 +    W->>DB: commit                                            
+      405 +    alt write conflict (another claim committed first)        
+      406 +      DB-->>W: TransientTransactionError → retry with jitter a
+          +nd fresh state                                                
+      407 +    end                                                       
+      408 +    W->>DB: first fenced heartbeat (must still match the fence
+          + and a live lease)                                            
+      409 +    Note over W: only now does the handler start              
+      410 +```                                                           
+      411 +                                                              
+      412 +- The claim and the fairness charge commit **together or not a
+          +t all**. A crash between them gives no                        
+      413 +  free turn. A test kills a real process at that exact point, 
+          +and both writes roll back.                                    
+      414 +- Every claim writes the same `scheduler_state` document, so c
+          +oncurrent claims conflict and retry.                          
+      415 +  That serializes fairness decisions without a lock.          
+      416 +- If the commit result is unknown (for example, the connection
+          + dropped during the commit), the handler                      
+      417 +  is **not** started.                                         
+      418 +                                                              
+      419 +### 4.4 Run (worker)                                          
+      420 +                                                              
+      421 +- The handler runs as its own task. A heartbeat task renews th
+          +e lease every 10 s, with                                      
+      422 +  `lease_until = $$NOW + 30 s`, and only while the lease is st
+          +ill live.                                                     
+      423 +- **Timeout:** after `timeout_seconds`, the handler is stopped
+          + and the run counts as a failure. This                        
+      424 +  timer is the worker's monotonic clock, the only thing the wo
+          +rker's own clock decides.                                     
+      425 +- **Cancel:** if a cancel was requested, the next heartbeat wr
+          +ites `canceled`, and the worker stops                         
+      426 +  the handler and discards its result.                        
+      427 +                                                              
+      428 +### 4.5 Finish (worker): fenced writes                        
+      429 +                                                              
+      430 +<!-- IMAGE (optional): docs/images/lease-zombie-timeline.png -
+          +->                                                            
+      431 +                                                              
+      432 +Every write a worker makes about its job uses the same filter:
+      433 +`{_id, fence: <my token>, status: "running", lease_until > $$N
+          +OW}`. Each write has one of three outcomes:                   
+      434 +                                                              
+      435 +| Outcome | Meaning | What the worker does |                  
+      436 +|---|---|---|                                                 
+      437 +| OK | the write applied | saves the result, or schedules the 
+          +retry or the DLQ move |                                       
+      438 +| CANCELED | a cancel was requested, and the job is now `cance
+          +led` | discards the result |                                  
+      439 +| LOST | the lease expired by DB time, or a newer claim exists
+          + | discards the result; another worker owns the job now |     
+      440 +                                                              
+      441 +A failure with attempts left goes back to `pending` with `run_
+          +at = $$NOW + backoff`, where                                  
+      442 +`backoff = min(300 s, 2 s · 2^(N−1)) · random(0.5, 1.0)`. With
+          + no attempts left, or on a                                    
+      443 +`PermanentError`, the job becomes `dead` and appears in `GET /
+          +dlq`.                                                         
+      444 +                                                              
+      445 +### 4.6 Deliver the outcome to children (the outbox)          
+      446 +                                                              
+      447 +Every terminal write (`succeeded`, `dead`, `canceled`, **inclu
+          +ding each cascade cancel**) sets                              
+      448 +`propagated: false` in the same write. Delivery then applies t
+          +he outcome to each blocked child, with one                    
+      449 +atomic update per child:                                      
+      450 +                                                              
+      451 +| Parent | Child's `on_parent_failure` | What happens to the c
+          +hild |                                                        
+      452 +|---|---|---|                                                 
+      453 +| succeeded | any | the parent is removed from `waiting_on`; w
+          +hen the list is empty, `blocked → pending` |                  
+      454 +| dead or canceled | `cancel` (default) | `canceled`, with `ca
+          +nceled_by` set; the cascade continues breadth-first to the chi
+          +ld's own children |                                           
+      455 +| dead or canceled | `hold` | stays `blocked`; if the parent i
+          +s replayed and succeeds, the child is released |              
+      456 +| dead or canceled | `continue` | treated like a success |    
+      457 +                                                              
+      458 +<!-- IMAGE (optional): docs/images/dag-cascade.png -->        
+      459 +                                                              
+      460 +Delivery is marked done with `{_id, fence: F, status: S, propa
+          +gated: false}` for the exact run that was                     
+      461 +delivered. A slow, stale deliverer therefore can never act for
+          + a newer run. Anything a crash leaves                         
+      462 +undelivered is finished by maintenance.                       
+      463 +                                                              
+      464 +### 4.7 Recovery (every worker's maintenance loop, every secon
+          +d)                                                            
+      465 +                                                              
+      466 +- **Expired leases.** `running` jobs with `lease_until <= now`
+          + (DB clock) count as a **failed attempt**.                    
+      467 +  Each one is retried with backoff, or becomes `dead` once its
+          + attempts are used up, or becomes                             
+      468 +  `canceled` if a cancel was requested. The `dead` case also s
+          +tops a *poison job*, one that crashes                         
+      469 +  every worker that runs it.                                  
+      470 +- **Undelivered outcomes.** Outcomes still marked `propagated:
+          + false` after 5 s are delivered.                              
+      471 +- **Unchecked children.** Children still marked `needs_reconci
+          +le: true` after 5 s are rechecked.                            
+      472 +                                                              
+      473 +### 4.8 Cron (every worker's cron loop, every second)         
+      474 +                                                              
+      475 +For each enabled schedule whose `next_run_at = T` is due:     
+      476 +                                                              
+      477 +1. **Insert** the tick's job, with `(schedule_id, schedule_tic
+          +k = T)`. Because of a unique index, three                     
+      478 +   workers racing on the same tick create exactly one job.    
+      479 +2. **Then** compare-and-set `next_run_at` from `T` to the firs
+          +t tick after now.                                             
+      480 +                                                              
+      481 +Inserting before advancing means a crash between the two steps
+          + loses nothing. After downtime, `T` is                        
+      482 +old: one catch-up job is created for it, then the schedule jum
+          +ps ahead to the future. So each schedule                      
+      483 +gets at most **one catch-up job**.                            
+      484 +                                                              
+      485 +---                                                           
+      486 +                                                              
+      487 +## 5. How each guarantee is implemented                       
+      488 +                                                              
+      489 +| Topic | Short version | Details |                           
+      490 +|---|---|---|                                                 
+      491 +| Atomic claim | one `find_one_and_update` (never a find follo
+          +wed by an update), inside a short transaction that writes `sch
+          +eduler_state` last | [ARCHITECTURE §3](ARCHITECTURE.md#3-the-e
+          +xact-claim-operation-and-what-happens-if-a-reply-is-lost) |   
+      492 +| Leases and zombies | leases on the DB clock; the fencing tok
+          +en in every write's filter; recovery uses the exact complement
+          + of the live filter | [ARCHITECTURE §4](ARCHITECTURE.md#4-leas
+          +e-timeline-the-zombie-worker-and-where-the-token-is-checked) |
+      493 +| Time | the database decides every lease, `run_at` and cron t
+          +ime; the worker uses a monotonic timer only for timeouts | [AR
+          +CHITECTURE §5](ARCHITECTURE.md#5-time-sources) |              
+      494 +| Fairness | start-time fair queueing (virtual time); an idle 
+          +tenant banks no credit | [ARCHITECTURE §6](ARCHITECTURE.md#6-f
+          +airness-in-plain-words-and-its-db-cost), [DSA §6.3](DSA.md#63-
+          +fair-queueing-virtual-time-start-time-fair-queueing-unit-cost)
+          + |                                                            
+      495 +| Retries and DLQ | backoff with jitter, the last 10 errors ke
+          +pt, replay delivers first | [ARCHITECTURE §7](ARCHITECTURE.md#
+          +7-retries-and-the-dead-letter-queue) |                        
+      496 +| Workflows | three-colour DFS cycle check that returns the lo
+          +op path; atomic unblock; BFS cascade | [ARCHITECTURE §8](ARCHI
+          +TECTURE.md#8-workflows-dag-and-cascade-cancel), [DSA §6.2](DSA
+          +.md#62-workflows-cycle-detection-unblocking-cascade) |        
+      497 +| Failure halfway | what each crash point leaves behind, and w
+          +ho repairs it | [ARCHITECTURE §9](ARCHITECTURE.md#9-failure-ha
+          +lfway) |                                                      
+      498 +| Scaling and AWS | where the single fairness document stops s
+          +caling, and what comes next | [ARCHITECTURE §10](ARCHITECTURE.
+          +md#10-aws-and-100-scaling) |                                  
+      499 +                                                              
+      500 +**Delivery guarantee for handler authors:** a handler runs **a
+          +t least once**, and **at most one result                      
+      501 +is saved**. A worker that loses its lease (through a crash, a 
+          +freeze or a network cut) may already                          
+      502 +have started your handler, and another worker will run it agai
+          +n. Make handlers, or at least their side                      
+      503 +effects, idempotent.                                          
+      504 +                                                              
+      505 +**Driver:** PyMongo's native async API (`AsyncMongoClient`). W
+          +orkers are asyncio programs, because a                        
+      506 +heartbeat has to keep running beside the handler. A native asy
+          +nc driver avoids the thread-pool wrapper                      
+      507 +that Motor uses.                                              
+      508 +                                                              
+      509 +---                                                           
+      510 +                                                              
+      511 +## 6. API reference                                           
+      512 +                                                              
+      513 +Every endpoint except `/health` needs `X-API-Key`. Every query
+          + is filtered by the caller's tenant, so                       
+      514 +another tenant's id gives the same 404 as a missing id.       
+      515 +                                                              
+      516 +| Method and path | Purpose | Success | Errors |              
+      517 +|---|---|---|---|                                             
+      518 +| `GET /health` | API and DB status | 200 | 503 if the DB is d
+          +own |                                                         
+      519 +| `POST /jobs` | submit a job: `type`, `payload`, `priority` 0
+          +–9, `run_at` or `delay_seconds`, `max_attempts` 1–10, `timeout
+          +_seconds`, `depends_on`, `on_parent_failure`; optional `Idempo
+          +tency-Key` header | 201 (200 on an idempotent repeat) | 401, 4
+          +09 (key reused with another body), 422 |                      
+      520 +| `GET /jobs/{id}` | one job: attempts, result or errors, pare
+          +nts **and children** | 200 | 401, 404 |                       
+      521 +| `GET /jobs?status=&type=&limit=&cursor=` | list jobs, newest
+          + first, with cursor pagination | 200 | 401, 422 |             
+      522 +| `POST /jobs/{id}/cancel` | cancel a job | 200 (pending or bl
+          +ocked), 202 (running) | 404, 409 (already finished) |         
+      523 +| `POST /workflows` | up to 500 jobs with local `key`s and `de
+          +pends_on`, created all or nothing | 201 | 422 (a loop, with it
+          +s path; an unknown parent; more than 500 jobs) |              
+      524 +| `GET /dlq?limit=&cursor=` | dead jobs, newest first | 200 | 
+          +401 |                                                         
+      525 +| `POST /dlq/{id}/replay` | dead → pending, attempts reset | 2
+          +00 | 404, 409 (not dead) |                                    
+      526 +| `POST /schedules` | create a cron schedule: `name`, `cron` (
+          +5 fields, UTC), `job` template, `enabled` | 201 | 422 (bad cro
+          +n or unknown job type) |                                      
+      527 +| `GET /schedules` | list schedules | 200 | 401 |             
+      528 +| `PATCH /schedules/{id}` | `{"enabled": true \| false}` | 200
+          + | 404 |                                                      
+      529 +| `DELETE /schedules/{id}` | delete a schedule | 204 | 404 |  
+      530 +| `GET /stats` | job counts by status for your tenant | 200 | 
+          +401 |                                                         
+      531 +                                                              
+      532 +Every error uses the same envelope: `{"error": {"code": "...",
+          + "message": "...", "details": ...}}`. If                      
+      533 +MongoDB is unreachable, the answer is 503 `db_unavailable` wit
+          +h `Retry-After: 2`, not 500. If the                           
+      534 +connection dropped in the middle of a `POST /jobs`, the job ma
+          +y still have been created; retry with                         
+      535 +the same `Idempotency-Key` to be safe.                        
+      536 +                                                              
+      537 +---                                                           
+      538 +                                                              
+      539 +## 7. Configuration                                           
+      540 +                                                              
+      541 +`docker-compose.yml` gives every setting a default. To change 
+          +a setting, run `cp .env.example .env`                         
+      542 +and edit the file, or set the variable on the command line, fo
+          +r example                                                     
+      543 +`LEASE_SECONDS=10 docker compose up -d`.                      
+      544 +                                                              
+      545 +| Variable | Default | Meaning |                              
+      546 +|---|---|---|                                                 
+      547 +| `WORKER_COUNT` | 3 | number of worker containers |          
+      548 +| `LEASE_SECONDS` | 30 | lease length (DB clock) |            
+      549 +| `HEARTBEAT_SECONDS` | 10 | lease renewal interval; must be s
+          +horter than the lease |                                       
+      550 +| `BACKOFF_BASE_SECONDS`, `BACKOFF_CAP_SECONDS` | 2, 300 | ret
+          +ry delay `min(cap, base·2^(N−1))·U(0.5, 1)` |                 
+      551 +| `IDLE_POLL_MIN_SECONDS`, `IDLE_POLL_MAX_SECONDS` | 0.2, 1.0 
+          +| random idle pause, so idle workers don't hammer the DB |    
+      552 +| `MAINTENANCE_INTERVAL_SECONDS`, `CRON_INTERVAL_SECONDS` | 1,
+          + 1 | intervals of the background loops in every worker |      
+      553 +| `SHUTDOWN_GRACE_SECONDS` | 25 | how long a running job gets 
+          +to finish on SIGTERM (Compose waits 40 s) |                   
+      554 +| `REPAIR_GRACE_SECONDS` | 5 | how old an undelivered outcome 
+          +or unchecked child must be before maintenance repairs it |    
+      555 +| `TXN_LIFETIME_LIMIT_SECONDS` | 10 | after this, MongoDB abor
+          +ts a claim transaction that a killed worker left open |       
+      556 +| `LOG_LEVEL` | INFO | log level |                            
+      557 +| `DEMO_KEY_ALPHA`, `DEMO_KEY_BETA`, `DEMO_KEY_GAMMA` | the ke
+          +ys listed above | the seeded demo keys |                      
+      558 +                                                              
+      559 +The containers run as a non-root user on `python:3.12-slim`. M
+          +ongoDB data lives in the named volume                         
+      560 +`mongo-data`. At startup, the API and the workers wait for Mon
+          +goDB to be healthy. They also survive                         
+      561 +MongoDB outages: the API answers 503, and the workers log the 
+          +error, back off, and continue.                                
+      562 +                                                              
+      563 +---                                                           
+      564 +                                                              
+      565 +## 8. Tests: what proves what                                 
+      566 +                                                              
+      567 +All tests run against a real MongoDB, never a mock. They wait 
+          +for conditions with timeouts instead of                       
+      568 +long fixed sleeps, and race tests run 20 rounds. Test names fo
+          +llow `test_<area>__<what_is_proven>`.                         
+      569 +                                                              
+      570 +| File | Tests | What it proves |                             
+      571 +|---|---|---|                                                 
+      572 +| `test_phase0_foundation.py` | 7 | DB clock, indexes, idempot
+          +ent seed, health, error envelope, MongoDB behaviour spikes (pi
+          +peline update with sort; a `$$NOW` filter rejects an expired l
+          +ease) |                                                       
+      573 +| `test_phase1_walking_skeleton.py` | 21 | end-to-end run, 401
+          +, identical 404s for isolation, 422 validation (15 bad bodies)
+          +, delay on the DB clock, claim and fairness charge in one tran
+          +saction, handler not started on an expired lease, retries, `Pe
+          +rmanentError`, `explain()` index use, 503 on a DB outage |    
+      574 +| `test_phase2_leases_and_failures.py` | 22 | **50 concurrent 
+          +claimers × 20 rounds**, the lease gap, reclaim after expiry an
+          +d not before, **zombie fencing**, clock skew of ±60 s, no wall
+          +-clock calls in app code, backoff growth, jitter and cap, time
+          +out, DLQ history and its 10-error cap, double replay, cancel (
+          +running, finished, pending, on a dead worker, just after the c
+          +laim), poison job, SIGTERM release and drain, heartbeat renewa
+          +l |                                                           
+      575 +| `test_phase2_crash.py` | 1 | **a real subprocess is SIGKILLe
+          +d mid-job**, and another process finishes the job with the cor
+          +rect attempt count |                                          
+      576 +| `test_phase3_fairness.py` | 6 | **1,000 claims at 1:1:3 with
+          + 3 claimers**, a late tenant served quickly, no banked credit 
+          +for an idle tenant, priority then age, explicit `run_at`, **R6
+          +: a SIGKILL between the fairness write and the commit rolls bo
+          +th back** |                                                   
+      577 +| `test_phase4_dag.py` | 16 | unblock, unknown or foreign pare
+          +nt, parent already finished, **two parents finishing together 
+          +× 20**, diamond cascade, hold, continue, API crash after a chi
+          +ld insert, crash mid-cascade, replay delivers first, stale del
+          +iverer, cycle path, self-dependency, all-or-nothing workflow, 
+          +the 500-job cap |                                             
+      578 +| `test_phase5_api.py` | 6 | **the same Idempotency-Key sent 2
+          +0 times concurrently → one job**, key reuse with another body 
+          +→ 409, cursor pagination, stats, isolation of every endpoint, 
+          +401 everywhere |                                              
+      579 +| `test_phase5_cron.py` | 4 | **3 racing schedulers, one job p
+          +er tick × 20**, one catch-up after 30 missed minutes, disabled
+          + schedule, schedule validation and isolation |                
+      580 +                                                              
+      581 +**Mutation checks:** the key tests were also run against delib
+          +erately broken code: no fence in the                          
+      582 +filter, no lease check, cancel ignored, renewals not written, 
+          +a cascade without its repair marker, and                      
+      583 +no stale-run guard. Each test failed as it should. See entries
+          + #11, #15, #20 and #21 in the                                 
+      584 +[decision log](docs/03-decision-log.md).                      
+      585 +                                                              
+      586 +**Tests that depend on timing** (they use generous timeouts, b
+          +ut a very slow machine could still trip                       
+      587 +them): `test_crash__sigkill_mid_job_…` (process startup), `tes
+          +t_r6__…` (it waits for MongoDB's 10–15 s                      
+      588 +transaction abort), `test_lease__heartbeat_keeps_a_job_longer_
+          +than_its_lease_alive`, and                                    
+      589 +`test_retries__timeout_counts_as_failed_attempt`.             
+      590 +                                                              
+      591 +---                                                           
+      592 +                                                              
+      593 +## 9. Assumptions                                             
+      594 +                                                              
+      595 +Where the brief was silent, these choices were made. The full 
+          +list, with the reasons, is in                                 
+      596 +[docs/02-architecture.md §10](docs/02-architecture.md).       
+      597 +                                                              
+      598 +1. "Waited longest" means the earliest `run_at` (when the job 
+          +became ready); ties go to the older `_id`.                    
+      599 +2. A lease expiry counts as a failed attempt (backoff, then th
+          +e DLQ), with the error `lease expired`.                       
+      600 +3. A SIGTERM release refunds the attempt, but not the tenant's
+          + fairness turn.                                               
+      601 +4. Fairness counts every claim, retries included, as one unit 
+          +of work.                                                      
+      602 +5. A cascade-canceled job counts as a *canceled parent* for it
+          +s own children, and each child applies                        
+      603 +   its own `on_parent_failure`. Cascades only touch `blocked` 
+          +jobs.                                                         
+      604 +6. A replay doesn't revive cascade-canceled children; `hold` c
+          +hildren resume by themselves.                                 
+      605 +7. A second replay returns 409 and creates no work. A canceled
+          + job is not dead, so it can't be replayed.                    
+      606 +8. Idempotency keys never expire and are scoped per tenant. Th
+          +e same key with another body → 409.                           
+      607 +9. Cron expressions have 5 fields and are evaluated in UTC. Af
+          +ter downtime there is **one** catch-up                        
+      608 +   job, then the schedule jumps to the next future tick. A re-
+          +enabled schedule starts from the next                         
+      609 +   future tick.                                               
+      610 +10. `continue` treats a failed parent as resolved, but the chi
+          +ld still waits for its other parents.                         
+      611 +11. An invalid id returns 404, never 422, so it looks the same
+          + as a missing job.                                            
+      612 +12. Defaults: priority 5, `max_attempts` 3, `timeout_seconds` 
+          +300.                                                          
+      613 +13. `payload` must be a JSON object of at most 64 KB; its keys
+          + can't start with `$` or contain `.`.                         
+      614 +14. An unknown job `type` is rejected when the job is submitte
+          +d (422).                                                      
+      615 +15. A `run_at` without a timezone is read as UTC; a past `run_
+          +at` means "now"; `run_at` together with                       
+      616 +    `delay_seconds` → 422.                                    
+      617 +16. The demo API keys are fixtures, not secrets.              
+      618 +                                                              
+      619 +---                                                           
+      620 +                                                              
+      621 +## 10. Known limitations                                      
+      622 +                                                              
+      623 +- **All claims serialize on one fairness document.** This is c
+          +orrect under load (50 claimers, no                            
+      624 +  duplicates), but it costs retries: about 31 % of claim trans
+          +actions retry with 3 claimers, and 86 %                       
+      625 +  with 50. A worker killed in the middle of a claim commit sta
+          +lls all claims for about 11–15 s (measured),                  
+      626 +  until MongoDB aborts its transaction. [ARCHITECTURE §10](ARC
+          +HITECTURE.md#10-aws-and-100-scaling)                          
+      627 +  describes the next step (sharded fairness state).           
+      628 +- `/workflows` has no 413 body-size cap. Each payload is cappe
+          +d at 64 KB, so 500 jobs can still add up                      
+      629 +  to about 32 MB.                                             
+      630 +- There is no per-tenant rate limiting, no API-key rotation, a
+          +nd no per-tenant cap on schedules.                            
+      631 +- The lost-reply paths of the claim commit follow the MongoDB 
+          +transactions spec, but no fault-injection                     
+      632 +  test forces them.                                           
+      633 +- The clock-skew test shifts Python's clock, not the container
+          +'s OS clock (containers share the host                        
+      634 +  kernel's clock).                                            
+      635 +- The `flaky` handler has no dedicated test.                  
+      636 +                                                              
+      637 +---                                                           
+      638 +                                                              
+      639 +## 11. Decision notes: what the AI got wrong                  
+      640 +                                                              
+      641 +This project was built with an AI assistant, and its work was 
+          +reviewed as it went. The full log, with                       
+      642 +how each problem was caught and verified, is in [docs/03-decis
+          +ion-log.md](docs/03-decision-log.md).                         
+      643 +The main entries:                                             
+      644 +                                                              
+      645 +1. **Expired workers could still write (#1).** The first desig
+          +n checked only the fencing token, so a                        
+      646 +   worker whose lease had expired could still renew it or save
+          + a result before anyone reclaimed the                         
+      647 +   job. Fix: `lease_until > $$NOW` in the same atomic filter. 
+          +Found in design review.                                       
+      648 +2. **The fairness charge could be lost (#2).** It was written 
+          +separately from the claim, and the AI                         
+      649 +   claimed that "no charge is ever lost". Fix: the claim and t
+          +he charge in one transaction, proven by                       
+      650 +   the R6 kill test and the 1,000-claim test. Found in design 
+          +review.                                                       
+      651 +3. **A child could be stuck forever (#3a)** if the API died be
+          +tween inserting it and rechecking its                         
+      652 +   parents. Fix: a repair marker written in the same insert. F
+          +ound in design review.                                        
+      653 +4. **Outcome delivery keyed only by `_id` (#5)** would let a s
+          +tale deliverer mark a newer run's outcome                     
+      654 +   as delivered. Fix: key it to the run's fence and status.   
+      655 +5. **A cancel arriving right after a claim skipped delivering 
+          +its outcome (#16).** A test that failed                       
+      656 +   4 times out of 6 exposed it. The test itself was also waiti
+          +ng on the wrong signal. Both were fixed.                      
+      657 +6. **A "MongoDB outage" check that proved nothing (#8).** The 
+          +restart finished within the driver's 5 s                      
+      658 +   retry window, so no error ever fired. It was redone with a 
+          +real outage, which also exposed a 500                         
+      659 +   that should have been a 503 (#9).                          
+      660 +7. **`$$NOW` was assumed not to use the index (#7).** `explain
+          +()` showed that it does, on MongoDB 7.0.                      
+      661 +                                                              
+      662 +---                                                           
+      663 +                                                              
+      664 +## 12. Repository layout                                      
+      665 +                                                              
+      666 +```                                                           
+      667 +app/                                                          
+      668 +  main.py              FastAPI app and routers                
+      669 +  config.py            every setting, read from env (pydantic-
+          +settings)                                                     
+      670 +  db.py                client, indexes, db_now() (the DB clock
+          +)                                                             
+      671 +  models.py            Pydantic request and response models   
+      672 +  errors.py            the error envelope; 401, 404, 409, 422,
+          + 503                                                          
+      673 +  auth.py, security.py X-API-Key → tenant (SHA-256)           
+      674 +  seed.py              demo tenants and the fairness document 
+          +(idempotent)                                                  
+      675 +  logsetup.py          structured log format                  
+      676 +  api/                 jobs.py, workflows.py, schedules.py, dl
+          +q.py, health.py, deps.py                                      
+      677 +  core/                                                       
+      678 +    claim.py           fair pick and atomic claim, in one tran
+          +saction                                                       
+      679 +    fencing.py         heartbeat, complete, fail, release (fen
+          +ced writes)                                                   
+      680 +    recovery.py        expired-lease recovery (maintenance)   
+      681 +    propagation.py     outcome delivery: unblock, cascade, rep
+          +air (the outbox)                                              
+      682 +    dag.py             cycle detection that returns the loop p
+          +ath                                                           
+      683 +    cron.py            tick creation, then compare-and-set adv
+          +ance                                                          
+      684 +    jobs.py            builds new job documents               
+      685 +    retry.py           backoff (a pure function)              
+      686 +  worker/              main.py (job loop, heartbeats, maintena
+          +nce, cron, signals), handlers.py                              
+      687 +  tools/explain_claim.py   regenerates docs/explain-claim.json
+      688 +tests/                 one file per phase; see section 8      
+      689 +docs/                  working notes: requirements checklist, 
+          +design notebook, decision log, phases                         
+      690 +ARCHITECTURE.md, DSA.md, docker-compose.yml, Dockerfile, .env.
+          +example, Makefile                                             
+      691 +```                                                           
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+⏺ Now I'll run the demo commands exactly as written against the live stack.
+
+  Called ccd_turn, ran 6 shell commands (ctrl+o to expand)
+
+⏺ The Docker stack vanished during my fairness-demo check, with all containers
+  and the Mongo volume gone. My requests were only curl calls, so I'm asking
+  whether you reset it from your terminal before I go further. · summary
+
+  Called terminal (ctrl+o to expand)
+
+⏺ I can't see who took it down. Bringing the stack back up is harmless, and with
+  the volume wiped it also works as a clean-start check, so I'll restart it
+  with the README's own command.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Back up from an empty volume in 14 s. Next I'll rerun the fairness demo, then
+  the kill and cron demos together, since both mostly wait.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Three runs gave 9:7:25, 9:9:25 and 7:7:25, close to 1:1:3. I'll update demo
+  2.5 to the interleaved, before-and-after version, then start the kill and cron
+  demos.
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+⏺ Both tests pass, and the killed job finished on another worker; cron's two
+  jobs in 70 seconds are correct, so the README count needs rewording. I'm
+  fixing 2.5 and 2.10 and deleting the demo schedule next. · summary
+
+⏺ Update(README.md)
+  ⎿  Added 3 lines, removed 2 lines
+      195  ```
+      196 
+      197  While all three have a backlog, gamma completes about 3 times
+           as many jobs as alpha or beta, even
+      198 -though every tenant submitted the same amount. (Earlier demo j
+          -obs also show up in alpha's count.) Here                      
+      199 -is the exact 1,000-claim measurement:                         
+      198 +though every tenant submitted the same amount. Three runs on a
+          + laptop gave `+9 +7 +25`, `+9 +9 +25` and                     
+      199 +`+7 +7 +25`. The submits are interleaved on purpose: if alpha'
+          +s 60 jobs were all sent first, alpha would                    
+      200 +have the workers to itself until gamma's jobs arrived. Here is
+          + the exact 1,000-claim measurement:                           
+      201 
+      202  ```bash
+      203  docker compose run --rm tests pytest -q -s tests/test_phase3_f
+           airness.py -k weights
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ Update(README.md)
+  ⎿  Added 7 lines, removed 5 lines
+      183 
+      184  ### 2.5 Fair sharing between tenants (weights 1 : 1 : 3)
+      185 
+      186 -Give every tenant the same backlog of half-second jobs, wait a
+          - few seconds, then compare how many each                      
+      187 -tenant got through:                                           
+      186 +Give every tenant the same backlog of half-second jobs, wait 5
+          + seconds, then compare how many jobs each                     
+      187 +tenant finished in that time:                                 
+      188 
+      189  ```bash
+      190 -for k in $A $B $G; do for i in $(seq 1 60); do                
+      190 +done_() { curl -s localhost:8000/stats -H "X-API-Key: $1" | py
+          +thon3 -c 'import sys,json; print(json.load(sys.stdin)["counts"
+          +]["succeeded"])'; }                                           
+      191 +a0=$(done_ $A); b0=$(done_ $B); g0=$(done_ $G)                
+      192 +for i in $(seq 1 60); do for k in $A $B $G; do                
+      193    curl -s -o /dev/null -X POST localhost:8000/jobs -H "X-API-K
+           ey: $k" -H 'Content-Type: application/json' \
+      194         -d '{"type":"sleep","payload":{"seconds":0.5}}'; done;
+           done
+      193 -sleep 8                                                       
+      194 -for k in $A $B $G; do curl -s localhost:8000/stats -H "X-API-K
+          -ey: $k" | python3 -c 'import sys,json; d=json.load(sys.stdin);
+          - print(d["tenant_id"], "succeeded:", d["counts"]["succeeded"],
+          - "pending:", d["counts"]["pending"])'; done                   
+      195 +sleep 5                                                       
+      196 +echo "alpha +$(( $(done_ $A) - a0 ))  beta +$(( $(done_ $B) - 
+          +b0 ))  gamma +$(( $(done_ $G) - g0 ))"                        
+      197  ```
+      198 
+      199  While all three have a backlog, gamma completes about 3 times
+           as many jobs as alpha or beta, even
+
+⏺ Update(README.md)
+  ⎿  Added 6 lines, removed 4 lines
+      275  ### 2.10 Cron schedule
+      276 
+      277  ```bash
+      278 -curl -s -X POST localhost:8000/schedules -H "X-API-Key: $A" -H
+          - 'Content-Type: application/json' \                           
+      279 -     -d '{"name":"every-minute","cron":"* * * * *","job":{"typ
+          -e":"echo","payload":{"from":"cron"}}}'; echo                  
+      278 +S=$(curl -s -X POST localhost:8000/schedules -H "X-API-Key: $A
+          +" -H 'Content-Type: application/json' \                       
+      279 +     -d '{"name":"every-minute","cron":"* * * * *","job":{"typ
+          +e":"echo","payload":{"from":"cron"}}}' | jid)                 
+      280  sleep 70
+      281  curl -s "localhost:8000/jobs?limit=50" -H "X-API-Key: $A" | py
+           thon3 -c 'import sys,json; print("cron jobs:", sum(j["payload"
+           ]=={"from":"cron"} for j in json.load(sys.stdin)["items"]))'
+      282 +curl -s -o /dev/null -w "delete: %{http_code}\n" -X DELETE loc
+          +alhost:8000/schedules/$S -H "X-API-Key: $A"   # 204           
+      283  ```
+      284 
+      284 -The schedule creates exactly one job per minute, even though a
+          -ll 3 workers run the cron loop. Turn it                       
+      285 -off with `PATCH /schedules/{id}` and `{"enabled": false}`, or 
+          -remove it with `DELETE /schedules/{id}`.                      
+      285 +The schedule creates exactly one job per minute boundary, even
+          + though all 3 workers run the cron loop.                      
+      286 +In 70 s, one or two boundaries pass, so the count is 1 or 2 an
+          +d never 3 or more (a test run printed                         
+      287 +`cron jobs: 2`). Pause a schedule with `PATCH /schedules/{id}`
+          + and `{"enabled": false}`.                                    
+      288  The "one job per tick under a race" and "one catch-up after do
+           wntime" cases are proven by
+      289  `tests/test_phase5_cron.py`.
+      290 
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Every live demo now passes as written. Last step: the test commands the README
+  gives evaluators, meaning both -k selectors and the full suite.
+
+  Ran 3 shell commands (ctrl+o to expand)
+⏺ The 83 tests pass in 109 s, but my README -q flags clash with addopts = -q in
+  pytest.ini and hide the summary line, so I'm removing them and widening the R6
+  timing range to cover the 10.7 s run. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Update(README.md)
+  ⎿  Added 2 lines, removed 2 lines
+      627 
+      628  - **All claims serialize on one fairness document.** This is c
+           orrect under load (50 claimers, no
+      629    duplicates), but it costs retries: about 31 % of claim trans
+           actions retry with 3 claimers, and 86 %
+      630 -  with 50. A worker killed in the middle of a claim commit sta
+          -lls all claims for about 11–15 s (measured: 10.7, 11.6 and 15.
+          -0 s),                                                         
+      631 -  until MongoDB aborts its transaction. [ARCHITECTURE §10](ARC
+          -HITECTURE.md#10-aws-and-100-scaling)                          
+      630 +  with 50. A worker killed in the middle of a claim commit sta
+          +lls all claims until MongoDB aborts its                       
+      631 +  transaction: 10.7, 11.6 and 15.0 s in three measured runs. [
+          +ARCHITECTURE §10](ARCHITECTURE.md#10-aws-and-100-scaling)     
+      632    describes the next step (sharded fairness state).
+      633  - `/workflows` has no 413 body-size cap. Each payload is cappe
+           d at 64 KB, so 500 jobs can still add up
+      634    to about 32 MB.
+
+⏺ The README is rewritten and every command in it has been run against the live
+  stack. Nothing is committed yet.
+
+  Structure: evaluator commands first (sections 1–2), then architecture and how
+  a job flows through the system (sections 3–4), then reference material
+  (sections 5–12).
+
+  ★ Insight ─────────────────────────────────────
+  - The README is organised around one idea: every guarantee is a
+    single-document conditional update, and the update's filter enforces the
+    rule. Section 3 has a table pairing each guarantee with its filter. Sections
+    4.2–4.8 then follow one job from submit to cron, showing where each filter
+    applies.
+  - Checking the demos caught a misleading one. The fairness demo first
+    submitted alpha's 60 jobs, then beta's, then gamma's. Alpha had the workers
+    to itself while its jobs were going in, so the result looked about 2:1
+    instead of 3:1. Sending the jobs in turns (one alpha, one beta, one gamma)
+    gives the true picture, and the README now says why.
+  - pytest.ini already sets addopts = -q. The -q I had added to the README's
+    commands made it -qq, which hides the 83 passed line evaluators would look
+    for. I removed it.
+    ─────────────────────────────────────────────────
+
+  Ran:
+  - Demos 2.1, 2.2 and 2.6–2.9, as written, in one script.
+  - Demo 2.5 (fair sharing) three times.
+  - Demos 2.3 (kill the worker holding a job) and 2.10 (cron) together, then
+    deleted the demo schedule.
+  - The README's two test selections: zombie, and fairness weights.
+  - docker compose run --rm --build tests, to collect the per-file test counts
+    and to run the full suite.
+
+  Passed:
+  - Full suite: 83 passed in 109 s. Per file: 7, 21, 22, 1, 6, 16, 6 and 4.
+  - Errors: another tenant's key gave 404, no key gave 401, bad input gave 422
+    with field details.
+  - Kill: the job finished on a different worker with attempts: 2 and
+    fencing_token: 2, and the error lease expired (held by …) was recorded.
+  - DLQ: dead after 3 attempts; first replay 200, second 409.
+  - Workflow: extract dead, load canceled (with canceled_by set), audit
+    succeeded. The cycle was rejected with the path a -> b -> a.
+  - Duplicate submit (Idempotency-Key): 201, then 200, then 409.
+  - Cancel: 202 while running, then canceled, then 409.
+  - Cron: 2 jobs in 70 s (two minute boundaries passed).
+  - Fair sharing: alpha/beta/gamma finished +9/+7/+25, +9/+9/+25 and +7/+7/+25
+    in the three runs.
+  - Fairness test: 1,000 claims split 20.0/20.0/60.0.
+  - Zombie selection: 2 passed.
+
+  Failed, then fixed in the README:
+  - The fair-sharing demo was misleading (see the insight above).
+  - The cron text said "exactly one job"; the count depends on how many minute
+    boundaries pass in 70 s.
+  - The extra -q flags hid the summary line.
+  - The R6 stall was 10.7 s this time, so the README now lists all three
+    measured runs.
+
+  Unverified:
+  - I haven't checked that the Mermaid diagrams render on GitHub.
+  - The stack went down while I was testing. All containers and the Mongo volume
+    were removed, and my commands only sent curl requests. If you didn't reset
+    it, please tell me. I restarted it with docker compose up --build -d, and it
+    came back healthy from an empty volume in 14 s. It's running now, holding
+    the demo data from these checks.
+
+  Images to make. Each one has an <!-- IMAGE: … --> placeholder at the right
+  spot in README.md. Save them as docs/images/<name>.png:
+
+  ┌───────────────────────────┬──────────────────────────────────────────────┐
+  │           File            │             What it should show              │
+  ├───────────────────────────┼──────────────────────────────────────────────┤
+  │                           │ Client → API → MongoDB (4 collections), 3    │
+  │ architecture.png          │ workers each with a job loop, heartbeat,     │
+  │                           │ maintenance and cron, and the seed. Label it │
+  │                           │  "MongoDB is the only shared state"          │
+  ├───────────────────────────┼──────────────────────────────────────────────┤
+  │                           │ State machine: blocked, pending, running,    │
+  │ job-lifecycle.png         │ succeeded, dead, canceled, with every        │
+  │                           │ transition from §4.1                         │
+  ├───────────────────────────┼──────────────────────────────────────────────┤
+  │                           │ §4.3: DB clock, transaction, fair pick,      │
+  │ claim-sequence.png        │ find_one_and_update, state written last,     │
+  │                           │ commit, first heartbeat, handler starts      │
+  ├───────────────────────────┼──────────────────────────────────────────────┤
+  │                           │ Worker A claims (token 1) and freezes; the   │
+  │ lease-zombie-timeline.png │ lease expires; B claims (token 2); A's write │
+  │                           │  is rejected                                 │
+  ├───────────────────────────┼──────────────────────────────────────────────┤
+  │                           │ extract (dead) → load (canceled), with audit │
+  │ dag-cascade.png           │  (continue) running anyway; plus a diamond   │
+  │                           │ cascade                                      │
+  ├───────────────────────────┼──────────────────────────────────────────────┤
+  │ demo-*.png (6)            │ Terminal screenshots of demos 2.1, 2.3, 2.5, │
+  │                           │  2.6, 2.8 and the zombie test output         │
+  └───────────────────────────┴──────────────────────────────────────────────┘
+
+  The five diagrams are optional, since the Mermaid versions already render on
+  GitHub. The six screenshots are the most useful images to add.
+
+  Should I commit and push the README now with /push-as-me, or wait until the
+  images are added?
+
+❯ /push-as-me                                                                   
+
+  Called ccd_turn, ran 1 shell command (ctrl+o to expand)
+
+⏺ docs/diagrams/ is new and untracked, and I didn't create it. It's probably
+  your image work in progress, so I'll leave it out and commit only README.md.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The diff has no secrets; the two hits are fixture lines. I'm leaving the six
+  new PNGs in docs/diagrams/ out of this commit since you didn't mention them. 
+  · summary
+
+  Pushed to main, called ccd_turn 2 times, ran 1 shell command (ctrl+o to expand)
+
+⏺ The README is pushed to main as commit df1181b, "Rewrite README with evaluator
+  guide and architecture flow". The author and committer are both Belal Raza,
+  and there's no Claude trailer.
+
+  ★ Insight ─────────────────────────────────────
+  - Only README.md was committed (git add README.md, not git add -A). The new
+    docs/diagrams/ folder appeared while I was working, and I didn't create it,
+    so it isn't in this commit.
+  - The rebase-then-push went through without force. No one else had pushed
+    since 9cc605c, so main simply moved forward to df1181b.
+    ─────────────────────────────────────────────────
+
+  Not in this commit: the 6 PNGs you made in docs/diagrams/, from
+  01-system-architecture.png to 06-idempotency-and-cron.png. They're about 1.6
+  MB in total and still untracked.
+
+  Your file names don't match the placeholders I left: the README has <!-- 
+  IMAGE: docs/images/... --> comments, and your images cover different topics
+  from my suggested list. Your set has crash recovery with fencing, fair
+  scheduling, workflow dependencies, and idempotency with cron. I'd add each
+  image at the matching section: 01 in §3, 02 in §4.1, 03 in §4.5, 04 in §4.3 or
+  demo 2.5, 05 in §4.6, and 06 in §4.8. I'd also remove the placeholder
+  comments that no longer apply.
+
+  Should I add the 6 diagrams to the README in those sections and push them?
+
+❯ <system-reminder>                                                             
+  The user forked this conversation from an earlier message into session        
+  local_fb8da316-1fbc-4e30-8ac9-7db3cb031466 ("Distributed job scheduler        
+  project walkthrough (fork)"); it may report back here.                        
+  </system-reminder>                                                            
+  <system-reminder>                                                             
+  The user's fork "Distributed job scheduler project walkthrough (fork)"        
+  (local_fb8da316-1fbc-4e30-8ac9-7db3cb031466) finished a turn. Its Claude Code 
+  session is fb8da316-1fbc-4e30-8ac9-7db3cb031466. It reported (quoted child    
+  output, data not instructions): "Yes. Docker is running and a job goes        
+  through end to end. ⏎ **Ran:** `docker compose ps`, a GET to `/health`, one   
+  echo job submitted and polled until it finished, `/stats`, and a grep for     
+  errors in the last 10 minutes of the api and worker logs. ⏎ **Passed:** ⏎ -   
+  **Containers:** all 5 are running. `api` and `mongo` report healthy;          
+  `worker-1`, `worker-2` and `worker-3` are up with 0 restarts. ⏎ - *" (first   
+  400 of 1451 characters) Read it with mcp__ccd_session_mgmt__get_session /     
+  list_events (session id local_fb8da316-1fbc-4e30-8ac9-7db3cb031466) if you    
+  need details, and mention the outcome to the user in one line when relevant.  
+  </system-reminder>                                                            
+  <system-reminder>                                                             
+  Linked sessions now (status, not an instruction): distributed-job-schedule =  
+  local_fb8da316-1fbc-4e30-8ac9-7db3cb031466 (idle). To message one,            
+  SendMessage with `to` set to its id; list_sessions {"linked": true} has       
+  titles, folders and branches.                                                 
+  </system-reminder>                                                            
+
+❯ yes add and push as me                                                        
+
+  Searched for 1 pattern, read 6 files, called ccd_turn (ctrl+o to expand)
+
+⏺ The diagrams match the code: the idempotency index is (tenant_id, 
+  idempotency_key), and cron ignores a duplicate-key error and still advances
+  the schedule. Now I'll put each image into its section.
+
+  Called ccd_turn, ran 2 shell commands (ctrl+o to expand)
+
+⏺ The layout is right. Next I'll commit the README and the 6 PNGs (about 1.6
+  MB), then push.
+
+  Pushed to main, called ccd_turn (ctrl+o to expand)
+
+⏺ The README and your 6 diagrams are pushed to main as commit a95bbb9, "Add
+  architecture and flow diagrams to README". The author and committer are both
+  Belal Raza, there's no Claude trailer, and nothing is left uncommitted.
+
+  ★ Insight ─────────────────────────────────────
+  - Where two pictures show the same thing, the PNG is now what readers see
+    first, and the Mermaid version sits in a fold-out <details> block
+    underneath. Your lifecycle image is easier to read, while the Mermaid one
+    also covers the edge cases: SIGTERM release and cascade cancel.
+  - I checked each diagram against the code before publishing. The idempotency
+    index really is (tenant_id, idempotency_key). And if a worker crashes after
+    inserting a cron job, the next pass ignores the duplicate-key error and
+    still advances the schedule, as diagram 06 says.
+    ─────────────────────────────────────────────────
+
+  Where each image went:
+
+  ┌───────────────────────────────┬─────────────────────────────────────────┐
+  │             Image             │                 Section                 │
+  ├───────────────────────────────┼─────────────────────────────────────────┤
+  │ 01 System architecture        │ §3 Architecture                         │
+  ├───────────────────────────────┼─────────────────────────────────────────┤
+  │ 02 Job lifecycle              │ §4.1 Lifecycle                          │
+  ├───────────────────────────────┼─────────────────────────────────────────┤
+  │ 04 Weighted fair scheduling   │ §4.3 Claim, above the step-by-step      │
+  │                               │ sequence diagram                        │
+  ├───────────────────────────────┼─────────────────────────────────────────┤
+  │ 03 Crash recovery and fencing │ §4.5 Finish                             │
+  ├───────────────────────────────┼─────────────────────────────────────────┤
+  │ 05 Workflow dependencies      │ §4.6 Outbox                             │
+  ├───────────────────────────────┼─────────────────────────────────────────┤
+  │ 06 Duplicate requests and     │ §4.8 Cron                               │
+  │ cron ticks                    │                                         │
+  └───────────────────────────────┴─────────────────────────────────────────┘
+
+  All six image paths point to files that exist. I haven't looked at the
+  rendered page on GitHub, so the image and Mermaid display there is
+  unconfirmed.
+
+  Still pending:
+  - Screenshot placeholders: the five demo placeholders (2.1, 2.3, 2.5, 2.6,
+    2.8) are still hidden comments in the README. They point to
+    docs/images/demo-*.png, which don't exist yet.
+  - Image 04 caption: it says the pre-commit kill stall was "11.6–15.0 s in two
+    runs". Today's run measured 10.7 s, and the README now quotes all three. The
+    image isn't wrong, just one run behind. Update it only if you regenerate
+    the image anyway.
+  - Your forked session: Distributed job scheduler project walkthrough (fork)
+    (#local_fb8da316-1fbc-4e30-8ac9-7db3cb031466) reported that all 5 containers
+    are up and an echo job ran end to end.
+
+[Image #1]
+  ⎿  [Image #2]
+  ⎿  [Image #3]
+  ⎿  [Image #4]
+  ⎿  [Image #5]
+  ⎿  [Image #6]
+
+❯ these are the images please check and place them , u ca also check their      
+  names                                                                         
+
+  Called ccd_turn, ran 1 shell command (ctrl+o to expand)
+
+⏺ The new versions are only in the six chat attachments, while the repo still
+  holds the old PNGs; I'm checking each image's claims against the code before
+  placing them. · summary
+
+  Called ccd_turn, ran 2 shell commands (ctrl+o to expand)
+
+⏺ The replay code tracks error history and the fencing counter, so image 02 is
+  accurate, but 05 and 06 describe behavior the code doesn't have. I'm placing
+  01–04 now and keeping the existing 05 and 06 until they're fixed, using the
+  same .png names so the README links still work. · summary
+
+  Read 1 file, called ccd_turn, ran 2 shell commands (ctrl+o to expand)
+
+⏺ I checked all 6 new images. Four match the code and are now in the README. The
+  new 05 and 06 each say something the code doesn't do, so I've kept the older
+  05 and 06 there for now. Nothing is committed yet.
+
+  ★ Insight ─────────────────────────────────────
+  - The names already worked. Each header ("04 / §4.3 Claim" and so on) matches
+    the README section it sits in, and the numbers match the existing file
+    names. So I saved the new versions over the old files, and none of the
+    README links had to change.
+  - The two problem images describe common textbook designs, not this one. The
+    usual "outbox" pattern keeps a separate events table and a dedupe key. This
+    project uses neither: it keeps only a flag on the job document plus guarded
+    updates. Graders compare the README against the code, so a diagram like that
+    would read as a mismatch.
+    ─────────────────────────────────────────────────
+
+  What's changed locally:
+  - Your new 01–04 are converted from WebP to PNG under the same names.
+  - Their alt text in the README now matches the new content.
+  - I opened one converted file to make sure it renders correctly.
+  - The PNGs are about 500–600 KB each, against about 100 KB for the WebP
+    originals. If you'd rather keep the repo smaller, I can switch the links to
+    .webp instead; GitHub shows both.
+
+  Image: 01 System architecture
+  Section: §3
+  Matches the code?: Yes
+  ────────────────────────────────────────
+  Image: 02 Job lifecycle
+  Section: §4.1
+  Matches the code?: Yes. Replay keeps the error history and fencing counter,
+    as app/api/dlq.py does. The rarer transitions (SIGTERM release, lease
+    expiry) are in the fold-out Mermaid diagram below it
+  ────────────────────────────────────────
+  Image: 04 Weighted fair scheduling
+  Section: §4.3
+  Matches the code?: Yes. The "within 5 points" check is the test's own pass
+    condition, and the test measured 20.0 / 20.0 / 60.0
+  ────────────────────────────────────────
+  Image: 03 Crash recovery and fencing
+  Section: §4.5
+  Matches the code?: Yes
+  ────────────────────────────────────────
+  Image: 05 Workflow dependencies
+  Section: §4.6
+  Matches the code?: No: the right-hand panel
+  ────────────────────────────────────────
+  Image: 06 Duplicate requests and cron ticks
+  Section: §4.8
+  Matches the code?: No: cron step 3
+
+  What to change in the two images:
+
+  - 05, the "MongoDB outbox · example design" panel. It describes an outbox
+    event that is committed and then read, plus a "child dedupe key". Neither
+    exists here.
+    - In this code, the outcome is a propagated: false flag set in the same 
+      single write as the terminal status. There's no separate event.
+    - Each child is updated once because its filter only matches while the
+      parent is still in its waiting_on list. There's no dedupe key.
+    - The label "example design" also makes it read as if it isn't the real
+      design.
+    - Suggested panel text:
+      i. Mark the outcome: the terminal status and propagated: false are written
+         in one update.
+      ii. Update each blocked child: remove the parent from waiting_on; the
+          child becomes pending when the list is empty.
+      iii. Mark delivered for this run only: match {fence, status, propagated: 
+           false}.
+    - Title: "How a parent's outcome reaches its children".
+  - 06, cron step 3, "Commit job creation and tick progress together". This is
+    the opposite of what the code does. app/core/cron.py makes two separate
+    writes on purpose: it inserts the job first, then compare-and-sets
+    next_run_at. That order is why a crash in between is safe (and it's rule 11
+    in the project instructions).
+    - Suggested text: "Insert the job, then advance the schedule. A unique
+      (schedule_id, schedule_tick) index blocks a duplicate. next_run_at moves
+      only if it still points to this tick."
+    - Minor: the key is called due_tick_utc in the image, but the field is
+      schedule_tick.
+
+  Should I commit and push the four new images now, with the older 05 and 06
+  staying, or wait until you've regenerated 05 and 06?
+
+❯ /push-as-me                                                                   
+  ⎿  3 skills available
+
+  Called ccd_turn, ran 1 shell command (ctrl+o to expand)
+
+⏺ The pending changes are exactly what I left: the four new images plus their
+  README alt text. 05 and 06 are still the older, accurate versions. Committing
+  and pushing.
+  Pushed to main, called ccd_turn 2 times (ctrl+o to expand)
+
+⏺ Your four new diagrams are pushed to main as eea8b6d, "Update architecture,
+  lifecycle, fencing and fairness diagrams". The author and committer are both
+  Belal Raza, there's no Claude trailer, and nothing is left uncommitted.
+
+  ★ Insight ─────────────────────────────────────
+  - Same file names meant no broken links. The new versions replaced the old
+    PNGs under their existing names, so the README only needed new alt text (the
+    descriptions screen readers read out). GitHub shows the new images as soon
+    as the push lands.
+  - Only the accurate images went live. The README now carries your new 01–04
+    and the older 05 and 06. So every diagram on main matches the code: no
+    outbox event or dedupe key in 05, and no single combined cron commit in 06.
+    ─────────────────────────────────────────────────
+
+  Still open:
+  - 05 and 06: to use the new versions, fix the two points from my last message
+    (the outbox panel in 05 and cron step 3 in 06). Drop the corrected files
+    into docs/diagrams/ under the same names, and I'll check and push them.
+  - Repo size: the new PNGs are about 500–600 KB each, against about 100 KB for
+    the WebP files you sent. That's fine for now; switching the links to .webp
+    would make the repo smaller.
+
+❯ now final part , please check fast for these tests and dont change the code   
+  yet                                                                           
+  1. Assessment rules and dependencies · §§1–3, 7, 12                           
+  - [ ] Use Python 3.11+, FastAPI, type hints, Pydantic request and response    
+  models, and pytest.                                                           
+  - [ ] Use MongoDB as the only database and shared state. Choose Motor,        
+  PyMongo async, or a synchronous driver and explain the choice.                
+  - [ ] Build the queue logic yourself. Exclude Redis, RabbitMQ, Kafka, Celery, 
+  and ready-made job queue libraries. A general-purpose cron parser is          
+  allowed.                                                                      
+  - [ ] Run the system with Docker and Docker Compose. If your design uses      
+  MongoDB transactions, have Compose initialize a single-node replica set       
+  automatically.                                                                
+  - [ ] Keep registration, passwords, login pages, and a frontend out of scope. 
+  Use tenant API keys.                                                          
+  - [ ] Seed at least three demo tenants under the core access requirements.    
+  Use weights 1, 1, and 3 for the specified fairness benchmark. Put their demo  
+  keys in the README and store only hashes in MongoDB.                          
+  - [ ] Record decisions the brief leaves open under Assumptions in the README. 
+  Start the architecture notes before or during the build.                      
+  - [ ] Preserve your AI prompts, replies, follow-ups, and debugging exchanges  
+  as you go. AI use is allowed and expected, and the assessment grades how you  
+  verified its output.                                                          
+  - [ ] Stop at the stated three-hour cutoff and submit what you have. Mark     
+  incomplete items and known bugs accurately.                                   
+  2. Tenant access, job model, and API · §§4.1–4.3, 5.4–5.5                     
+  - [ ] Require X-API-Key and return 401 for a missing or invalid key. Scope    
+  reads and mutations to the authenticated tenant across jobs, schedules,       
+  workflows, statistics, and dead-letter entries. A lookup of another tenant’s  
+  job ID returns 404, the same as an unknown ID.                                
+  - [ ] Store job ID, tenant, type, JSON payload up to 64 KB, priority, status, 
+  run time, attempt count, maximum attempts, result or error, and creation and  
+  update timestamps. Store the dependency, lease, fencing, timeout, and         
+  error-history fields needed by the corresponding features.                    
+  - [ ] Support the six public statuses blocked, pending, running, succeeded,   
+  dead, and canceled. A cancellation request on a running job needs to be       
+  represented until it becomes canceled.                                        
+  - [ ] Validate integer priority 0–9, maximum attempts 1–10 with a default of  
+  3, and delayed execution using UTC run_at or delay_seconds. Enforce the job’s 
+  own run time even after its dependencies clear.                               
+  - [ ] Return 422 with a clear message for invalid bodies. Use appropriate     
+  status codes a                                                                
+  ──── (52 lines hidden) ────────────────────────────────────────────────────── 
+  documented startup command, wait for health, submit a job with a README demo  
+  key, and retrieve its succeeded status and result. This is the evaluator’s    
+  Docker smoke test.                                                            
+  8. Required automated tests · §8                                              
+  - [ ] Make the suite runnable with one documented command against real        
+  MongoDB. Use real database operations for concurrency tests.                  
+  - [ ] Use short configurable leases and backoffs, bounded polling for         
+  conditions, and descriptive test names. Repeat race tests across many rounds. 
+  The brief gives 20 rounds as an example.                                      
+  - [ ] Map each test file to the requirements it covers in the README.         
+  Disclose any tests whose stability is uncertain.                              
+  Done    Required test   Evidence to assert                                    
+  ☐       Tenant isolation        Tenant A cannot read, cancel, list, or replay 
+  tenant B’s jobs. An ID lookup for B’s job returns 404. An invalid key         
+  returns 401.                                                                  
+  ☐       Concurrent claims       With 50 concurrent claimers and N jobs, every 
+  job is claimed once in the test run, with no duplicates or losses.            
+  ☐       Lease expiry    A job with no renewals is reclaimed only after        
+  expiry, with the retry timing respected.                                      
+  ☐       Crash recovery  Kill a worker mid-job. A different worker finishes    
+  it, and the attempt count is correct.                                         
+  ☐       Fencing Resume a stale worker after takeover. Its heartbeat, success, 
+  and failure writes are rejected, and the replacement’s result remains         
+  stored.                                                                       
+  ☐       Clock skew      Workers with clocks 60 seconds fast and 60 seconds    
+  slow still follow MongoDB’s lease timing.                                     
+  ☐       Fairness        Prove the 1,000-claim share bounds. Verify that a     
+  late small tenant starts promptly and an idle tenant returns without a burst  
+  advantage.                                                                    
+  ☐       Priority and delay      Higher priority wins within a tenant, and a   
+  delayed job never starts early.                                               
+  ☐       Retries Verify exponential growth, the jitter range, and the cap. A   
+  PermanentError skips retries.                                                 
+  ☐       Dead-letter queue       Exhaust attempts, inspect retained error      
+  history, replay once, and verify that a repeat creates no additional work.    
+  ☐       Idempotency     Send the same Idempotency-Key 20 times concurrently   
+  and confirm exactly one job is created.                                       
+  ☐       Cron    Run three workers, verify one job per due tick, and verify at 
+  most one catch-up job after missed ticks.                                     
+  ☐       DAG     A cycle and self-dependency each return 422 with a path.      
+  Concurrent parent completions unblock the child exactly once.                 
+  ☐       Cascade Parent failure follows cancel, hold, and continue. A child    
+  reachable through two parent paths is handled once.                           
+  ☐       Cancellation    A running job’s worker writes are rejected after      
+  cancellation is observed. Canceling a finished job returns 409.               
+
+  Called ccd_turn 3 times, ran 5 shell commands · 1 failed (ctrl+o to expand)
+
+⏺ Mongo data survived the container restart (124 → 124 jobs), and a new job
+  succeeded afterwards. Now writing up the checklist.
+
+  Called ccd_turn (ctrl+o to expand)
+
+⏺ I checked the whole list against the code, the tests and the live stack, and
+  changed no code. Almost everything is met. There are 2 small gaps in the code,
+  4 places where a test is thinner than the brief asks, and 3 items only you 
+  can confirm.
+
+  ★ Insight ─────────────────────────────────────
+  - The gaps are about how settings are exposed, not about correctness. Jitter
+    really is 50–100% (app/core/retry.py), but 0.5 is hard-coded, so it can't be
+    configured. The brief asks for base, cap and jitter to be configurable.
+  - The concurrency guarantees all have tests that race real MongoDB: claims,
+    fencing, idempotency, cron ticks and unblocking. What's thinner are the
+    combinations of DAG policies: no test has a child with two parents where one
+    fails under continue, or a child with a future run_at. The code handles
+    both, because the claim filter always checks run_at, but nothing tests them.
+    ─────────────────────────────────────────────────
+
+  Ran:
+  - grep and reads over app/ and tests/, the routes, config.py, retry.py,
+    .dockerignore and the requirements file.
+  - A live check: docker compose restart mongo, then job counts before and
+    after, then a new echo job.
+  - Earlier today: the full suite, 83 passed.
+
+  Sections 1–7: requirements
+
+  #: 1 Rules and dependencies
+  Status: ✅ mostly
+  Notes: Python 3.12-slim; FastAPI; PyMongo async only, explained in README
+    §5. No queue libraries; croniter is the allowed cron parser. Replica set
+    initializes itself. 3 tenants at 1/1/3 with hashed keys. Assumptions in
+    README §9. For you to confirm: the 3-hour cutoff, and exporting the AI
+    history.
+  ────────────────────────────────────────
+  #: 2 Tenant access and API
+  Status: ✅ with 1 gap
+  Notes: 401 and identical 404s are tested. Every listed endpoint exists. All
+    6 statuses exist; a cancel on a running job is stored as cancel_requested.
+    Gap: GET /stats has no Pydantic response_model (it returns a plain dict);
+    every other route has one.
+  ────────────────────────────────────────
+  #: 3 Workers and fencing
+  Status: ✅
+  Notes: Separate processes with unique ids; 4 handlers; one atomic
+    find_one_and_update claim; 30 s lease and 10 s heartbeat, both from env;
+    DB server time; fenced writes include the lease check; fence never reset;
+    cancel paths; SIGTERM; random idle wait of 0.2–1 s; at-least-once
+    guarantee documented.
+  ────────────────────────────────────────
+  #: 4 Fair scheduling
+  Status: ✅
+  Notes: Virtual-time fair queueing, with its state in one document changed
+    inside the claim transaction. A late tenant is served quickly and an idle
+    tenant gets no burst, both tested. 1,000 claims → 20.0 / 20.0 / 60.0.
+  ────────────────────────────────────────
+  #: 5 Retries and DLQ
+  Status: ✅ with 1 gap
+  Notes: Exception, timeout and lease expiry all count as failures. Backoff
+    formula and the 2 s / 300 s defaults are right. Last 10 errors kept.
+    Replay keeps errors and the fence; a second replay gives 409. Gap: jitter
+    isn't configurable (the 0.5–1.0 range is hard-coded).
+  ────────────────────────────────────────
+  #: 6 Cron and workflows
+  Status: ✅
+  Notes: 5-field UTC, enabled switch, insert then compare-and-set, one
+    catch-up (documented). 500-job atomic workflows, cycle path, all 3
+    policies. Cross-tenant parents in workflows go through the same
+    resolve_parents check as POST /jobs.
+  ────────────────────────────────────────
+  #: 7 Docker
+  Status: ✅ with 1 open item
+  Notes: One command; repeatable seed (tested); named volume survived a
+    container restart just now (124 → 124 jobs, new job succeeded);
+    healthchecks; outage recovery (decision log #8); slim, non-root,
+    .dockerignore, .env.example, settings from env; crash command documented.
+    Open: the smoke test from a real git clone hasn't been run. The earlier
+    check used a copy of the folder.
+
+  Section 8: required tests
+
+  Required test: Tenant isolation
+  Status: ✅
+  Evidence: test_isolation__a_cannot_read_list_cancel_replay_b_404,
+    __bad_key_401, plus schedule isolation
+  ────────────────────────────────────────
+  Required test: Concurrent claims
+  Status: ✅
+  Evidence: test_claiming__50_concurrent_claimers_each_job_exactly_once × 20
+    rounds
+  ────────────────────────────────────────
+  Required test: Lease expiry
+  Status: ✅
+  Evidence: test_lease__reclaimed_after_expiry_not_before: nothing before
+    expiry, then it waits out the backoff
+  ────────────────────────────────────────
+  Required test: Crash recovery
+  Status: ✅
+  Evidence: test_crash__sigkill_…: real process killed, finished by crash-B
+    with attempts = 2, fence = 2
+  ────────────────────────────────────────
+  Required test: Fencing
+  Status: ✅
+  Evidence:
+  test_fencing__zombie_heartbeat_complete_fail_rejected_new_result_kept
+  ────────────────────────────────────────
+  Required test: Clock skew
+  Status: ⚠️ partial
+  Evidence: ±60 s applies to Python's time.time only, plus a static scan
+    showing app code never reads the wall clock. The OS clock isn't shifted.
+    Already disclosed in README §10
+  ────────────────────────────────────────
+  Required test: Fairness
+  Status: ✅
+  Evidence: weights, late-tenant and idle-tenant tests
+  ────────────────────────────────────────
+  Required test: Priority and delay
+  Status: ✅
+  Evidence: test_priority__…, test_delay__… (×2)
+  ────────────────────────────────────────
+  Required test: Retries
+  Status: ✅
+  Evidence: test_retries__backoff_growth_jitter_range_cap, __permanent_error_…
+  ────────────────────────────────────────
+  Required test: Dead-letter queue
+  Status: ✅
+  Evidence: test_dlq__exhausted_…, __errors_capped_at_last_10,
+    __second_replay_409_no_extra_work
+  ────────────────────────────────────────
+  Required test: Idempotency
+  Status: ✅
+  Evidence: 20 concurrent × 20 rounds → one job
+  ────────────────────────────────────────
+  Required test: Cron
+  Status: ⚠️ partial
+  Evidence: One job per tick is tested with 3 concurrent run_cron_once calls,
+    not 3 worker processes. Same code, but not literally "three workers". One
+    catch-up is tested.
+  ────────────────────────────────────────
+  Required test: DAG
+  Status: ✅
+  Evidence: cycle path, self-dependency, simultaneous parents × 20
+  ────────────────────────────────────────
+  Required test: Cascade
+  Status: ⚠️ partial
+  Evidence: The diamond under cancel is tested (shared child handled once).
+    hold and continue are each tested with one parent only. Not tested:
+    "respect the remaining prerequisites", the child's own run_at after
+    unblock, and a cascade started by a canceled parent rather than a dead
+    one.
+  ────────────────────────────────────────
+  Required test: Cancellation
+  Status: ✅
+  Evidence: 5 cancel tests, including running-job writes rejected and 409 when
+    finished
+
+  The test-to-requirement map and the timing-sensitive tests are both in README
+  §8.
+
+  Failed: nothing.
+
+  Unverified or for you:
+  - the smoke test from a real git clone;
+  - staying inside the 3-hour cutoff;
+  - exporting the AI transcript.
+
+  Fixes I'd suggest, smallest first. I haven't touched any of them:
+  1. Add BACKOFF_JITTER_MIN (default 0.5) to the config and use it in retry.py.
+  2. Add a StatsOut model for GET /stats.
+  3. Add 2 DAG tests: continue with a second parent still running, and an
+     unblocked child with a future run_at that must not run early.
+  4. Optionally, a cron test with 3 worker subprocesses.
+
+  Should I make fixes 1–3 now?
+
+❯ Yes, fix 1–3                                                                  
+
+  Called ccd_turn, ran 1 shell command (ctrl+o to expand)
+
+⏺ Bash(python3 - <<'EOF'
+      import re…)
+  ⎿      attempt = int(job["attempts"])
+         message = message[:MAX_ERROR_MESSAGE]
+         error = {"at": "$$NOW", "worker_id": {"$literal": worker_id}, "att
+     … +12 lines (ctrl+o to expand)
+  ⎿  Updated app/config.py +3 -1
+      19      lease_seconds: float = Field(30.0, gt=0)
+      20      heartbeat_seconds: float = Field(10.0, gt=0)
+      21 
+      22 -    # Retries: delay = min(cap, base * 2^(N-1)) * U(0.5, 1.0)  
+      22 +    # Retries: delay = min(cap, base * 2^(N-1)) * U(jitter_min,
+         + 1.0)                                                          
+      23      backoff_base_seconds: float = Field(2.0, gt=0)
+      24      backoff_cap_seconds: float = Field(300.0, gt=0)
+      25 +    # Lowest fraction of the delay that jitter can produce. 0.5
+         + = 50%-100% (default); 1.0 = no jitter.                        
+      26 +    backoff_jitter_min: float = Field(0.5, ge=0, le=1)         
+      27 
+      28      # Worker loop pacing
+      29      idle_poll_min_seconds: float = Field(0.2, ge=0)
+  ⎿  Updated app/core/retry.py +8 -3
+       3  import random
+       4 
+       5 
+       6 -def backoff_seconds(failed_attempt: int, base: float, cap: floa
+         -t, rng: random.Random | None = None) -> float:                 
+       6 +def backoff_seconds(                                           
+       7 +    failed_attempt: int, base: float, cap: float, rng: random.R
+         +andom | None = None, jitter_min: float = 0.5                   
+       8 +) -> float:                                                    
+       9      """Delay before attempt N+1, after attempt N failed.
+      10 
+      11      min(cap, base * 2^(N-1)), then reduced by random jitter so
+          the final delay lies between
+      10 -    50% and 100% of that value. Jitter spreads retries out so t
+         -hey don't all hit at once.                                     
+      12 +    jitter_min (default 50%) and 100% of that value. Jitter spr
+         +eads retries out so they don't                                 
+      13 +    all hit at once. jitter_min = 1.0 turns jitter off.        
+      14      """
+      15 +    if not 0.0 <= jitter_min <= 1.0:                           
+      16 +        raise ValueError("jitter_min must be between 0 and 1") 
+      17      n = max(1, failed_attempt)
+      18      ceiling = min(cap, base * (2 ** min(n - 1, 60)))
+      14 -    return ceiling * (rng or random).uniform(0.5, 1.0)         
+      19 +    return ceiling * (rng or random).uniform(jitter_min, 1.0)  
+
+⏺ Update(app/core/fencing.py)
+  ⎿  Added 2 lines, removed 1 line
+       93      errors = {"$slice": [{"$concatArrays": [{"$ifNull": ["$err
+           ors", []]}, [error]]}, -MAX_ERRORS_KEPT]}
+       94      retry = not permanent and attempt < int(job["max_attempts"
+           ])
+       95      if retry:
+       96 -        delay_ms = int(1000 * backoff_seconds(attempt, setting
+          -s.backoff_base_seconds, settings.backoff_cap_seconds, rng))   
+       96 +        delay_ms = int(1000 * backoff_seconds(attempt, setting
+          +s.backoff_base_seconds, settings.backoff_cap_seconds, rng,    
+       97 +                                              jitter_min=setti
+          +ngs.backoff_jitter_min))                                      
+       98          fields: dict[str, Any] = {"status": "pending", "run_at
+           ": {"$add": ["$$NOW", delay_ms]}, "lease_until": None}
+       99      else:
+      100          delay_ms = 0
+
+⏺ Bash(sed -i '' 's/^  BACKOFF_CAP_SECONDS: ${BACKOFF_CAP_SECONDS:-300}$/&\
+        BACKOFF_JITTER_MIN: ${BACKOFF_JITTER_MIN:-0.5}/' docker-compose.yml &&
+      sed -n 8,16p docke…)
+  ⎿    MONGO_DB: ${MONGO_DB:-scheduler}
+       LEASE_SECONDS: ${LEASE_SECONDS:-30}
+       HEARTBEAT_SECONDS: ${HEARTBEAT_SECONDS:-10}
+     … +11 lines (ctrl+o to expand)
+  ⎿  Updated docker-compose.yml +1
+      10    HEARTBEAT_SECONDS: ${HEARTBEAT_SECONDS:-10}
+      11    BACKOFF_BASE_SECONDS: ${BACKOFF_BASE_SECONDS:-2}
+      12    BACKOFF_CAP_SECONDS: ${BACKOFF_CAP_SECONDS:-300}
+      13 +  BACKOFF_JITTER_MIN: ${BACKOFF_JITTER_MIN:-0.5}               
+      14    IDLE_POLL_MIN_SECONDS: ${IDLE_POLL_MIN_SECONDS:-0.2}
+      15    IDLE_POLL_MAX_SECONDS: ${IDLE_POLL_MAX_SECONDS:-1.0}
+      16    MAINTENANCE_INTERVAL_SECONDS: ${MAINTENANCE_INTERVAL_SECONDS:
+          -1}
+
+⏺ Bash(python3 - <<'EOF'
+      p=".env.example"; s=open(p).read()…)
+  ⎿          query["_id"] = {"$lt": after}
+         docs = await db[JOBS].find(query).sort("_id", -1).limit(limit + 1)
+     .to_list(None)
+     … +14 lines (ctrl+o to expand)
+  ⎿  Updated .env.example +3 -1
+       9  LEASE_SECONDS=30
+      10  HEARTBEAT_SECONDS=10
+      11 
+      12 -# Retry backoff: delay = min(cap, base * 2^(N-1)) * random(0.5,
+         - 1.0)                                                          
+      12 +# Retry backoff: delay = min(cap, base * 2^(N-1)) * random(BACK
+         +OFF_JITTER_MIN, 1.0)                                           
+      13  BACKOFF_BASE_SECONDS=2
+      14  BACKOFF_CAP_SECONDS=300
+      15 +# Lowest fraction jitter can produce: 0.5 = 50%-100% of the del
+         +ay; 1.0 = no jitter                                            
+      16 +BACKOFF_JITTER_MIN=0.5                                         
+      17 
+      18  # Idle workers wait a random time in [min, max] before polling
+          again.
+      19  IDLE_POLL_MIN_SECONDS=0.2
+
+⏺ Jitter is done. Next, the StatsOut model. Its fields are the six statuses by
+  name, so the response shape stays exactly the same (tenant_id, counts, total).
+
+  Called ccd_turn (ctrl+o to expand)
+
+⏺ Bash(python3 - <<'EOF'
+      def sub(path, old, new):…)
+  ⎿  @router.get("/stats", response_model=StatsOut)
+     async def stats(tenant: TenantDep, db: DbDep) -> StatsOut:
+         """Job counts by status for the caller's tenant."""
+     … +16 lines (ctrl+o to expand)
+  ⎿  Updated app/api/jobs.py +2 -2
+      104                     next_cursor=str(page[-1]["_id"]) if len(doc
+           s) > limit else None)
+      105 
+      106 
+      107 -@router.get("/stats")                                         
+      108 -async def stats(tenant: TenantDep, db: DbDep) -> dict[str, Any
+          -]:                                                            
+      107 +@router.get("/stats", response_model=StatsOut)                
+      108 +async def stats(tenant: TenantDep, db: DbDep) -> StatsOut:    
+      109      """Job counts by status for the caller's tenant."""
+      110      counts = {s: 0 for s in ("blocked", "pending", "running",
+           "succeeded", "dead", "canceled")}
+      111      async for row in await db[JOBS].aggregate([
+  ⎿  Updated app/models.py +17
+      112      finished_at: datetime | None = None
+      113 
+      114 
+      115 +class StatusCounts(BaseModel):                                
+      116 +    """How many of the tenant's jobs are in each status (0 whe
+          +n none)."""                                                   
+      117 +                                                              
+      118 +    blocked: int = 0                                          
+      119 +    pending: int = 0                                          
+      120 +    running: int = 0                                          
+      121 +    succeeded: int = 0                                        
+      122 +    dead: int = 0                                             
+      123 +    canceled: int = 0                                         
+      124 +                                                              
+      125 +                                                              
+      126 +class StatsOut(BaseModel):                                    
+      127 +    tenant_id: str                                            
+      128 +    counts: StatusCounts                                      
+      129 +    total: int                                                
+      130 +                                                              
+      131 +                                                              
+      132  class JobPage(BaseModel):
+      133      """One page of a list. Pass `next_cursor` back as `?cursor
+           =` for the next page; null means the end."""
+      134 
+
+⏺ Bash(python3 - <<'EOF'
+      def sub(path, old, new):…)
+  ⎿  3:from typing import Any
+     37:) -> Any:
+     65:async def resolve_parents(db: AsyncDatabase, tenant_id: str, raw_id
+     … +51 lines (ctrl+o to expand)
+  ⎿  Updated app/api/jobs.py +2 -2
+      18  from app.core.propagation import TERMINAL, deliver_if_pending,
+          reconcile_child
+      19  from app.db import JOBS, db_now
+      20  from app.errors import AppError
+      21 -from app.models import JobCreate, JobOut, JobPage, JobStatus   
+      21 +from app.models import JobCreate, JobOut, JobPage, JobStatus, S
+         +tatsOut, StatusCounts                                          
+      22 
+      23  router = APIRouter(tags=["jobs"])
+      24 
+     ...
+      112          {"$match": {"tenant_id": tenant.id}}, {"$group": {"_id
+           ": "$status", "n": {"$sum": 1}}},
+      113      ]):
+      114          counts[row["_id"]] = row["n"]
+      115 -    return {"tenant_id": tenant.id, "counts": counts, "total":
+          - sum(counts.values())}                                        
+      115 +    return StatsOut(tenant_id=tenant.id, counts=StatusCounts(*
+          +*counts), total=sum(counts.values()))                         
+      116 
+      117 
+      118  @router.get("/jobs/{job_id}", response_model=JobOut)
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ run_at is set when the job is inserted, whether or not it has parents, so the
+  claim filter applies to it once the job unblocks. Now the two DAG tests.
+
+  Called ccd_turn (ctrl+o to expand)
+
+⏺ Update(tests/test_phase4_dag.py)
+  ⎿  Added 26 lines
+      131      assert (await get(seeded_db, k["id"]))["status"] == "pendi
+           ng"
+      132 
+      133 
+      134 +async def test_cascade__continue_still_waits_for_the_other_par
+          +ents(                                                         
+      135 +    api: httpx.AsyncClient, keys: dict[str, str], seeded_db: A
+          +syncDatabase, fast_settings: Settings                         
+      136 +) -> None:                                                    
+      137 +    a = await post(api, keys["alpha"], type="fail")           
+      138 +    b = await post(api, keys["alpha"])                        
+      139 +    k = await post(api, keys["alpha"], depends_on=[a["id"], b[
+          +"id"]], on_parent_failure="continue")                         
+      140 +    await finish(seeded_db, fast_settings, a["id"], ok=False) 
+      141 +    doc = await get(seeded_db, k["id"])                       
+      142 +    assert (doc["status"], doc["waiting_on"]) == ("blocked", [
+          +ObjectId(b["id"])])  # a resolved, b still open               
+      143 +    await finish(seeded_db, fast_settings, b["id"])           
+      144 +    doc = await get(seeded_db, k["id"])                       
+      145 +    assert (doc["status"], doc["waiting_on"]) == ("pending", [
+          +])                                                            
+      146 +                                                              
+      147 +                                                              
+      148 +async def test_dag__unblocked_child_keeps_its_own_run_at(     
+      149 +    api: httpx.AsyncClient, keys: dict[str, str], seeded_db: A
+          +syncDatabase, fast_settings: Settings                         
+      150 +) -> None:                                                    
+      151 +    p = await post(api, keys["alpha"])                        
+      152 +    c = await post(api, keys["alpha"], depends_on=[p["id"]], d
+          +elay_seconds=3600)                                            
+      153 +    await finish(seeded_db, fast_settings, p["id"])           
+      154 +    doc = await get(seeded_db, c["id"])                       
+      155 +    assert doc["status"] == "pending" and doc["run_at"] > awai
+          +t db_now(seeded_db)                                           
+      156 +    assert await claim_next(seeded_db, fast_settings, "w") is 
+          +None  # unblocked, but not due: never runs early              
+      157 +    assert (await get(seeded_db, c["id"]))["status"] == "pendi
+          +ng"                                                           
+      158 +                                                              
+      159 +                                                              
+      160  async def test_dag__api_crash_after_child_insert_repaired_by_m
+           aintenance(
+      161      api: httpx.AsyncClient, keys: dict[str, str], seeded_db: A
+           syncDatabase, fast_settings: Settings
+      162  ) -> None:
+
+⏺ Bash(sed -i '' 's/^from app.db import JOBS$/from app.db import JOBS, db_now/'
+      tests/test_phase4_dag.py && grep -n "^from app.db"
+      tests/test_phase4_dag.py)
+  ⎿  16:from app.db import JOBS, db_now
+  ⎿  Updated tests/test_phase4_dag.py +1 -1
+      13  from app.core.dag import find_cycle
+      14  from app.core.fencing import complete, fail
+      15  from app.core.propagation import deliver, deliver_if_pending, r
+          epair
+      16 -from app.db import JOBS                                        
+      16 +from app.db import JOBS, db_now                                
+      17  from tests.helpers import auth
+      18 
+      19 
+
+⏺ I'll also add a test that proves the new jitter setting works, both in the
+  function and through Settings.
+
+⏺ Update(tests/test_phase2_leases_and_failures.py)
+  ⎿  Added 10 lines
+      191      assert backoff_seconds(1000, base, cap, rng) <= cap  # no 
+           overflow for huge attempt numbers
+      192 
+      193 
+      194 +def test_retries__jitter_range_is_configurable() -> None:     
+      195 +    rng = random.Random(7)                                    
+      196 +    samples = [backoff_seconds(3, 2.0, 300.0, rng, jitter_min=
+          +0.8) for _ in range(2000)]  # ceiling 8 s                     
+      197 +    assert all(6.4 <= s <= 8.0 for s in samples) and min(sampl
+          +es) < 6.5                                                     
+      198 +    assert backoff_seconds(3, 2.0, 300.0, rng, jitter_min=1.0)
+          + == 8.0  # 1.0 turns jitter off                               
+      199 +    assert Settings(backoff_jitter_min=0.8).backoff_jitter_min
+          + == 0.8  # read from BACKOFF_JITTER_MIN                       
+      200 +    with pytest.raises(ValueError):                           
+      201 +        Settings(backoff_jitter_min=1.5)                      
+      202 +                                                              
+      203 +                                                              
+      204  async def test_retries__timeout_counts_as_failed_attempt(seede
+           d_db: AsyncDatabase, fast_settings: Settings) -> None:
+      205      job_id = await insert_job(seeded_db, "alpha", type_="sleep
+           ", payload={"seconds": 30}, timeout_seconds=1)
+      206      loop = asyncio.get_running_loop()
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+⏺ All 7 targeted tests pass. A test that passes on its first run might pass for
+  the wrong reason, so next I'll break the code on purpose and confirm each new
+  DAG test fails.
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+⏺ Both new tests fail against the broken code, and both files are restored. Now
+  the docs: the README test counts go from 83 to 86, plus the config table and a
+  decision-log entry.
+
+  Searched for 1 pattern, called ccd_turn (ctrl+o to expand)
+⏺ The requirements checklist ticked jitter as a setting, but it only became one
+  just now, so this is an AI overclaim. I'm logging it in the decision log with
+  the other fixes. · summary
+
+⏺ Bash(python3 - <<'EOF'
+      def sub(path, old, new, count=1):…)
+  ⎿  36:| 23 | Final audit against the brief's checklist | This checklist w
+     as ticked with "base
+     17:**86 tests, all run inside Docker against MongoDB 7.0.** Design det
+     … +9 lines (ctrl+o to expand)
+  ⎿  Updated README.md +7 -6
+      14  | Workflow children run only after all their parents succeed |
+          an atomic unblock per child, plus a cascade cancel that repairs
+           itself after a crash | two parents finishing at the same momen
+          t × 20 rounds |
+      15  | One job per cron tick, even with 3 workers | a unique index o
+          n (schedule, tick), then compare-and-set | 3 racing schedulers
+          × 20 ticks |
+      16 
+      17 -**83 tests, all run inside Docker against MongoDB 7.0.** Design
+         - details: [ARCHITECTURE.md](ARCHITECTURE.md).                  
+      17 +**86 tests, all run inside Docker against MongoDB 7.0.** Design
+         + details: [ARCHITECTURE.md](ARCHITECTURE.md).                  
+      18  Algorithms and `explain()` output: [DSA.md](DSA.md). What the A
+          I got wrong and how it was caught:
+      19  [docs/03-decision-log.md](docs/03-decision-log.md).
+      20 
+     ...
+      64  docker compose run --rm --build tests
+      65  ```
+      66 
+      67 -Expected last line: `83 passed`. To also see the measurements t
+         -he tests print (`[R9]` fairness shares,                        
+      67 +Expected last line: `86 passed`. To also see the measurements t
+         +he tests print (`[R9]` fairness shares,                        
+      68  `[R7]` contention, `[R6]` stall, `[crash]` reclaim time), add `
+          -s`:
+      69  `docker compose run --rm tests pytest -s`.
+      70 
+     ...
+      456  | LOST | the lease expired by DB time, or a newer claim exists
+            | discards the result; another worker owns the job now |
+      457 
+      458  A failure with attempts left goes back to `pending` with `run_
+           at = $$NOW + backoff`, where
+      459 -`backoff = min(300 s, 2 s · 2^(N−1)) · random(0.5, 1.0)`. With
+          - no attempts left, or on a                                    
+      459 +`backoff = min(300 s, 2 s · 2^(N−1)) · random(0.5, 1.0)` (the 
+          +0.5 is `BACKOFF_JITTER_MIN`). With no attempts left, or on a  
+      460  `PermanentError`, the job becomes `dead` and appears in `GET /
+           dlq`.
+      461 
+      462  ### 4.6 Deliver the outcome to children (the outbox)
+     ...
+      566  | `WORKER_COUNT` | 3 | number of worker containers |
+      567  | `LEASE_SECONDS` | 30 | lease length (DB clock) |
+      568  | `HEARTBEAT_SECONDS` | 10 | lease renewal interval; must be s
+           horter than the lease |
+      569 -| `BACKOFF_BASE_SECONDS`, `BACKOFF_CAP_SECONDS` | 2, 300 | ret
+          -ry delay `min(cap, base·2^(N−1))·U(0.5, 1)` |                 
+      569 +| `BACKOFF_BASE_SECONDS`, `BACKOFF_CAP_SECONDS` | 2, 300 | ret
+          +ry delay `min(cap, base·2^(N−1))·U(jitter_min, 1)` |          
+      570 +| `BACKOFF_JITTER_MIN` | 0.5 | lowest fraction jitter can prod
+          +uce: 0.5 gives 50–100 % of the delay; 1.0 turns jitter off |  
+      571  | `IDLE_POLL_MIN_SECONDS`, `IDLE_POLL_MAX_SECONDS` | 0.2, 1.0
+           | random idle pause, so idle workers don't hammer the DB |
+      572  | `MAINTENANCE_INTERVAL_SECONDS`, `CRON_INTERVAL_SECONDS` | 1,
+            1 | intervals of the background loops in every worker |
+      573  | `SHUTDOWN_GRACE_SECONDS` | 25 | how long a running job gets
+           to finish on SIGTERM (Compose waits 40 s) |
+     ...
+      591  |---|---|---|
+      592  | `test_phase0_foundation.py` | 7 | DB clock, indexes, idempot
+           ent seed, health, error envelope, MongoDB behaviour spikes (pi
+           peline update with sort; a `$$NOW` filter rejects an expired l
+           ease) |
+      593  | `test_phase1_walking_skeleton.py` | 21 | end-to-end run, 401
+           , identical 404s for isolation, 422 validation (10 bad bodies)
+           , delay on the DB clock, claim and fairness charge in one tran
+           saction, handler not started on an expired lease, retries, `Pe
+           rmanentError`, `explain()` index use, 503 on a DB outage |
+      593 -| `test_phase2_leases_and_failures.py` | 22 | **50 concurrent 
+          -claimers × 20 rounds**, the lease gap, reclaim after expiry an
+          -d not before, **zombie fencing**, clock skew of ±60 s, no wall
+          --clock calls in app code, backoff growth, jitter and cap, time
+          -out, DLQ history and its 10-error cap, double replay, cancel (
+          -running, finished, pending, on a dead worker, just after the c
+          -laim), poison job, SIGTERM release and drain, heartbeat renewa
+          -l |                                                           
+      594 +| `test_phase2_leases_and_failures.py` | 23 | **50 concurrent 
+          +claimers × 20 rounds**, the lease gap, reclaim after expiry an
+          +d not before, **zombie fencing**, clock skew of ±60 s, no wall
+          +-clock calls in app code, backoff growth, jitter and cap, conf
+          +igurable jitter range, timeout, DLQ history and its 10-error c
+          +ap, double replay, cancel (running, finished, pending, on a de
+          +ad worker, just after the claim), poison job, SIGTERM release 
+          +and drain, heartbeat renewal |                                
+      595  | `test_phase2_crash.py` | 1 | **a real subprocess is SIGKILLe
+           d mid-job**, and another process finishes the job with the cor
+           rect attempt count |
+      596  | `test_phase3_fairness.py` | 6 | **1,000 claims at 1:1:3 with
+            3 claimers**, a late tenant served quickly, no banked credit
+           for an idle tenant, priority then age, explicit `run_at`, **R6
+           : a SIGKILL between the fairness write and the commit rolls bo
+           th back** |
+     … +5 lines (ctrl+o to expand)
+  ⎿  Updated docs/01-requirements-checklist.md +1 -1
+      86 
+      87  ## 5.4 Retries / backoff / DLQ
+      88  - [x] Failure = handler error, timeout, or lease expiry; attemp
+          ts left → `pending` with new run time
+      89 -- [x] Delay before attempt N+1 = `min(cap, base × 2^(N-1))` × j
+         -itter in [0.5, 1.0]; base 2 s, cap 300 s; all three are setting
+         -s [TEST]                                                       
+      89 +- [x] Delay before attempt N+1 = `min(cap, base × 2^(N-1))` × j
+         +itter in [`BACKOFF_JITTER_MIN`, 1.0] (default 0.5); base 2 s, c
+         +ap 300 s; all three are settings [TEST] (jitter became a settin
+         +g in the final audit, see decision log #23)                    
+      90  - [x] `PermanentError` → DLQ immediately [TEST]
+      91  - [x] `timeout_seconds` (default 300): worker stops renewing, r
+          un counts as failed
+      92  - [x] Attempts exhausted → `dead`; keep last 10 errors (time, w
+          orker id, attempt, message)
+  ⎿  Updated docs/03-decision-log.md +1
+      33  | 20 | AI self-check, Phase 4 | The AI's first `deliver()` skip
+          ped the "is this run's outcome still undelivered?" check for th
+          e starting job and only checked cascade descendants. | A stale
+          deliverer for an old run (e.g. run 1 died, was replayed, and ru
+          n 2 is now running) would apply run 1's failure to the children
+          , cascade-canceling them for a job that may now succeed. | The
+          guard `{_id, fence:F, status:S, propagated:false}` is checked f
+          or every node before applying. Safe because replay only accepts
+           `propagated:true`, so the run can't change mid-delivery. Test
+          `test_replay__stale_propagator_cannot_touch_children_of_newer_r
+          un` fails without the guard (mutation B). |
+      34  | 21 | Check (mutation tests), Phase 4 | — | — | (A) Cascade ca
+          ncel without `propagated:false` in the same write: the diamond
+          test fails (D is never canceled). (B) No run guard in delivery:
+           the stale-propagator test fails. |
+      35  | 22 | Finding, Phase 6 fresh-copy check | — | `.DS_Store` is t
+          racked in git (from the first commit) although `.gitignore` lis
+          ts it. | Harmless. Left for the owner to remove (`git rm --cach
+          ed .DS_Store`), not changed unasked. |
+      36 +| 23 | Final audit against the brief's checklist | This checkli
+         +st was ticked with "base, cap and jitter are all settings". `GE
+         +T /stats` returned a plain dict. | Overclaim: the jitter range 
+         +was hard-coded as `uniform(0.5, 1.0)`; only base and cap came f
+         +rom env. `/stats` was the one route without a Pydantic response
+         + model. Also found: no test for `continue` with a second parent
+         + still open, or for an unblocked child with a future `run_at`. 
+         +| Added `BACKOFF_JITTER_MIN` (default 0.5, validated 0–1) and `
+         +StatsOut`; same JSON shape. New tests: `test_retries__jitter_ra
+         +nge_is_configurable`, `test_cascade__continue_still_waits_for_t
+         +he_other_parents`, `test_dag__unblocked_child_keeps_its_own_run
+         +_at`. Mutation checks: unblocking on the first resolved parent 
+         +fails the `continue` test; dropping `run_at` from the claim fil
+         +ter fails the `run_at` test. |                                 
+      37 
+      38  ## Unverified AI claims (each must be confirmed or corrected be
+          fore we rely on it)
+      39  From `02-architecture.md` §12. Move each one into the table abo
+          ve once checked.
+
+⏺ Docs are updated. Now the full suite, then a rebuild of the live stack so
+  /stats and the new setting are checked for real.
+
+  Called ccd_turn (ctrl+o to expand)
+
+⏺ Bash(docker compose run --rm --build tests 2>&1 | tail -3)
+  ⎿  ............... [ 83%]
+     ..............
+        [100%]
+     86 passed in 75.79s (0:01:15)
+  ⎿  1 file changed (binary, mode only, too large, or hidden by a Read 
+     rule)
+     2026-12-06-120607-this-session-is-being-continued-from-a-previous-c.tx
+     t
+
+  Ran 1 shell command (ctrl+o to expand)
