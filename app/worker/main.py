@@ -19,7 +19,8 @@ from pymongo.errors import PyMongoError
 from app.config import Settings, get_settings
 from app.core.claim import Claim, ClaimUncertain, claim_next
 from app.core.fencing import WriteOutcome, complete, fail, heartbeat, release
-from app.core.propagation import deliver_if_pending
+from app.core.cron import run_cron_once
+from app.core.propagation import deliver_if_pending, repair
 from app.core.recovery import recover_expired
 from app.db import ensure_indexes, make_client, wait_for_mongo
 from app.logsetup import setup_logging
@@ -60,11 +61,13 @@ class Worker:
         # Maintenance runs beside the job loop, so even a lone worker busy with a long job
         # still recovers other workers' expired leases.
         maintenance = asyncio.create_task(self._maintenance_loop())
+        cron = asyncio.create_task(self._cron_loop())
         try:
             await self._job_loop()
         finally:
-            maintenance.cancel()
-            await _quietly(maintenance)
+            for task in (maintenance, cron):
+                task.cancel()
+                await _quietly(task)
         log.info("worker=%s stopped", self.worker_id)
 
     async def _job_loop(self) -> None:
@@ -93,7 +96,21 @@ class Worker:
             await self._sleep(self.settings.maintenance_interval_seconds)
 
     async def maintain_once(self) -> list[tuple[Any, str]]:
-        return await recover_expired(self.db, self.settings, self.rng)
+        recovered = await recover_expired(self.db, self.settings, self.rng)
+        # Finish outcome deliveries / child rechecks a crash left behind (older than a grace period,
+        # so we don't race the API or worker that is doing them right now).
+        await repair(self.db, grace_seconds=self.settings.repair_grace_seconds)
+        return recovered
+
+    async def _cron_loop(self) -> None:
+        while not self.stopping.is_set():
+            try:
+                await run_cron_once(self.db, self.settings)
+            except PyMongoError as exc:
+                log.warning("worker=%s cron db error (%s)", self.worker_id, type(exc).__name__)
+            except Exception:
+                log.exception("worker=%s cron error; continuing", self.worker_id)
+            await self._sleep(self.settings.cron_interval_seconds)
 
     async def run_once(self) -> bool:
         """Claim at most one job and run it to a fenced outcome. False if nothing was ready."""

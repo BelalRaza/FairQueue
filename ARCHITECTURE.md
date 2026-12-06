@@ -1,7 +1,6 @@
 # Architecture
 
-> **Draft, Phase 2.** Sections 1–5 and 7 describe code that exists and is tested. The rest are
-> written in the phase that builds them; until then they are marked *not built yet*.
+> All sections describe code that exists and is tested (83 tests, real MongoDB), unless marked otherwise.
 
 **The one idea everything rests on:** every guarantee is a single-document conditional update,
 and the filter carries the rule. MongoDB makes a single-document write atomic, so we need no
@@ -232,7 +231,73 @@ the orphaned transaction: measured **11.6–15.0 s** with `transactionLifetimeLi
   `{_id, tenant_id, status: "dead", fence: F, propagated: true}` → `pending`, `attempts: 0`. Error
   history and fence are kept; the next claim raises the fence. Replaying a job that isn't dead, or a
   second time, is 409 and creates no work.
-## 8. Workflows (DAG) and cascade cancel — *not built (out of time); design in `docs/02-architecture.md` §5.8*
-## 9. Failure halfway — *not built yet*
-## 10. AWS and 100× scaling — *not built yet*
-## What I left out, and what I would build next — *not written yet*
+## 8. Workflows (DAG) and cascade cancel
+
+- **Storage:** each job has `parents[]` (fixed) and `waiting_on[]` (parents not yet resolved). Children
+  are found with the `children_by_parent` index. `POST /jobs` takes `depends_on` (existing jobs of the
+  same tenant only, so it can't create a loop); `POST /workflows` creates up to 500 jobs with local keys,
+  all-or-nothing in one transaction, after an iterative three-colour DFS rejects loops with the path
+  (`a -> b -> c -> a`, 422).
+- **Unblock exactly once:** when a parent succeeds, one pipeline update per child removes it from
+  `waiting_on` and switches `blocked → pending` when the list becomes empty. Removing and switching are
+  one atomic write, so only the update that removes the *last* parent can switch. Tested ×20 with two
+  parents finishing and delivering concurrently (and twice each).
+- **Parent failed** (dead or canceled), per child `on_parent_failure`: `cancel` (default) cancels the
+  child and, through BFS, its blocked descendants, each recording `canceled_by`; `hold` leaves it blocked
+  (a replayed parent that succeeds releases it); `continue` treats the parent as resolved.
+- **Crash safety (the outbox):** every terminal write, **including each cascade cancel**, sets
+  `propagated:false` in the same write. Delivery marks it done keyed to the run
+  `{_id, fence, status, propagated:false}` and only applies an outcome that is still undelivered for
+  that exact run. Maintenance re-delivers anything older than `REPAIR_GRACE_SECONDS`.
+- **Child inserted while its parent finishes:** the child is inserted with `needs_reconcile:true`
+  in the same insert, then rechecked against its parents; if the API dies first, maintenance does it.
+- **Replay-first:** replay delivers the dead run's pending outcome to the children before requeueing.
+
+## 9. Failure halfway
+
+| What dies, where | State left behind | Recovery (tested) |
+|---|---|---|
+| Worker, mid-job (SIGKILL) | job `running`, lease ticking | lease expires → maintenance in any worker → retry with backoff (attempt counted) or dead. `test_crash__sigkill_mid_job…`; Compose: 32 s |
+| Worker, after the fairness write, before commit | an open transaction | nothing committed; server aborts it after `transactionLifetimeLimitSeconds`. Claims stall 11.6–15.0 s meanwhile. `test_r6__…` |
+| Worker, after finishing, before delivering to children | job terminal, `propagated:false` | maintenance re-delivers; replay delivers first. `test_cascade__crash_mid_bfs…` |
+| API, after inserting a child, before the recheck | child `blocked`, `needs_reconcile:true` | maintenance rechecks. `test_dag__api_crash_after_child_insert…` |
+| API, after saving a job, before replying | job exists, client saw an error | client retries with the same `Idempotency-Key` → same job (200) |
+| API, mid-workflow | nothing (one transaction) | client retries. `test_workflow__all_or_nothing` |
+| Cron, after inserting the tick's job, before advancing | job exists, `next_run_at` old | next pass: insert hits the unique index (no duplicate), then advances. `test_cron__three_schedulers…` |
+| MongoDB blip | in-flight requests fail | API 503 + `Retry-After`; workers log, back off, continue (tested by stopping Mongo) |
+
+## 10. AWS and 100× scaling
+
+- **AWS:** MongoDB Atlas (or DocumentDB only if transactions and `$$NOW` pipelines are verified there)
+  as a 3-node replica set; API on ECS Fargate behind an ALB; workers as a separate ECS service
+  autoscaled on the `pending` count from `/stats`; secrets in Secrets Manager; logs to CloudWatch.
+- **100× (≈ 300 workers):** the one fairness document is the bottleneck. We measured ~31 % retries
+  with 3 claimers and ~86 % with 50, and a crashed claimer can stall claims ~10–15 s (R6). Next steps,
+  in order: shard the fairness state by tenant group (each worker claims within a group; groups get
+  shares by weight), keep a "tenants with ready work" set instead of scanning all tenants, lower
+  `transactionLifetimeLimitSeconds`, and move history to a TTL/archived collection so `jobs` stays
+  small. The claim index itself scales (10 keys examined in the worst case we measured).
+
+## What I left out, and what I would build next
+
+- A dedicated scheduler-state sharding scheme (see §10); today all claims serialize on one document.
+- A request-body size cap returning 413 on `/workflows` (each payload is capped at 64 KB, so a 500-job
+  workflow can still reach ~32 MB).
+- Rate limiting per tenant, API-key rotation, per-tenant schedule caps.
+- Fault-injection tests for lost replies (commit reply lost); today those paths follow the spec but
+  are not forced in a test.
+
+## Failure and threat note
+
+- **Floods / huge payloads:** 64 KB per payload, 500 jobs per workflow, 100 parents per job; no
+  per-tenant rate limit yet (a flood slows everyone's API, but fairness still shares the workers).
+- **Id guessing:** ObjectIds are not secret, so every query filters on `tenant_id`; another tenant's id,
+  a missing id and an invalid id all return the same 404.
+- **Huge or looping workflows:** capped at 500 jobs; loops rejected with the path; DFS is iterative.
+- **Poison job:** every claim counts as an attempt, including lease expiry, so a job that kills workers
+  ends in the DLQ after `max_attempts`.
+- **Client retry duplicates:** `Idempotency-Key` (unique index, body fingerprint, 409 on mismatch).
+- **Zombie workers:** fencing token plus DB-clock lease check in every worker write.
+- **Wrong clocks:** all decisions use the DB clock; the worker only times its own handler (monotonic).
+- **Leaked API key:** stored as SHA-256, but there is no rotation or revocation endpoint yet.
+- **Runaway cron:** a 5-field cron fires at most once a minute; missed ticks give one catch-up job.

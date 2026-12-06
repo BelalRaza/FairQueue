@@ -15,7 +15,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from app.api.deps import DbDep, SettingsDep
 from app.auth import TenantDep
 from app.core.jobs import job_out, new_job_doc, parse_object_id
-from app.core.propagation import TERMINAL, deliver_if_pending
+from app.core.propagation import TERMINAL, deliver_if_pending, reconcile_child
 from app.db import JOBS, db_now
 from app.errors import AppError
 from app.models import JobCreate, JobOut, JobPage, JobStatus
@@ -36,7 +36,8 @@ async def create_job(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=200)] = None,
 ) -> Any:
     now = await db_now(db)  # run_at / delay_seconds are measured on the DB clock
-    doc = new_job_doc(tenant.id, body, now, settings)
+    parents = await resolve_parents(db, tenant.id, body.depends_on)
+    doc = new_job_doc(tenant.id, body, now, settings, parents)
     if idempotency_key is not None:
         # Exactly once by the unique index (tenant_id, idempotency_key), never check-then-insert.
         doc["idempotency_key"] = idempotency_key
@@ -52,9 +53,29 @@ async def create_job(
                 raise AppError(409, "conflict", "Idempotency-Key was already used with a different request body")
             out = job_out(existing, await _children(db, tenant.id, existing["_id"]))
             return JSONResponse(status_code=200, content=out.model_dump(mode="json"))
-        return job_out(doc, children=[])
-    await db[JOBS].insert_one(doc)
+    else:
+        await db[JOBS].insert_one(doc)
+    if parents:
+        # Recheck parents that finished before this child existed; clears needs_reconcile.
+        await reconcile_child(db, doc["_id"])
+        doc = await db[JOBS].find_one({"_id": doc["_id"]}) or doc
     return job_out(doc, children=[])
+
+
+async def resolve_parents(db: AsyncDatabase, tenant_id: str, raw_ids: list[str]) -> list[Any]:
+    """Parent ids must be valid ids of EXISTING jobs of the same tenant; anything else is 422."""
+    wanted: list[Any] = []
+    bad: list[str] = []
+    for raw in dict.fromkeys(raw_ids):  # dedupe, keep order
+        oid = parse_object_id(raw)
+        (wanted.append(oid) if oid is not None else bad.append(raw))
+    if wanted:
+        found = {d["_id"] async for d in db[JOBS].find({"_id": {"$in": wanted}, "tenant_id": tenant_id}, {"_id": 1})}
+        bad += [str(o) for o in wanted if o not in found]
+    if bad:
+        raise AppError(422, "validation_error", "Unknown parent job(s)",
+                       [{"loc": ["body", "depends_on"], "msg": f"unknown job {b}", "type": "value_error"} for b in bad])
+    return wanted
 
 
 @router.get("/jobs", response_model=JobPage)

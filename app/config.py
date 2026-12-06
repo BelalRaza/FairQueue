@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     maintenance_interval_seconds: float = Field(1.0, gt=0)
     cron_interval_seconds: float = Field(1.0, gt=0)
     shutdown_grace_seconds: float = Field(25.0, ge=0)
+    repair_grace_seconds: float = Field(5.0, ge=0)
 
     # Job defaults
     default_timeout_seconds: int = Field(300, gt=0)

@@ -96,7 +96,7 @@ minimum deliverable.
   - Measure the seconds until another claimer succeeds. Record the number in the decision log and in ARCHITECTURE.
 - [x] Docs: DSA §6.3 (worked example, proof, cost), ARCHITECTURE §6
 
-## Phase 4: DAG, workflows, cascade, replay-first (35 min) — NOT BUILT (out of time, decision log #19)
+## Phase 4: DAG, workflows, cascade, replay-first (35 min)
 **Build**
 - `depends_on` on `POST /jobs`: same-tenant check, `waiting_on`, `needs_reconcile` in the same insert, then the recheck.
 - Propagation:
@@ -109,14 +109,14 @@ minimum deliverable.
 - `GET /jobs/{id}` children.
 
 **Gate**
-- [ ] `test_dag__cycle_422_with_path`, `test_dag__self_dependency_422`, `test_dag__unknown_or_foreign_parent_422`
-- [ ] `test_dag__simultaneous_parents_unblock_child_exactly_once` ×20
-- [ ] `test_cascade__cancel_policy_diamond_each_job_once_with_cause`, `test_cascade__hold`, `test_cascade__continue`
-- [ ] `test_dag__api_crash_after_child_insert_repaired_by_maintenance`
-- [ ] `test_cascade__crash_mid_bfs_continues_from_canceled_child`
-- [ ] `test_replay__failure_reaches_children_before_requeue`, `test_replay__stale_propagator_cannot_mark_newer_run`
-- [ ] `test_workflow__all_or_nothing`
-- Docs: DSA §6.2, ARCHITECTURE §8–9
+- [x] `test_dag__cycle_422_with_path`, `test_dag__self_dependency_422`, `test_dag__unknown_or_foreign_parent_422`
+- [x] `test_dag__simultaneous_parents_unblock_child_exactly_once` ×20
+- [x] `test_cascade__cancel_policy_diamond_each_job_once_with_cause`, `test_cascade__hold`, `test_cascade__continue`
+- [x] `test_dag__api_crash_after_child_insert_repaired_by_maintenance`
+- [x] `test_cascade__crash_mid_bfs_continues_from_canceled_child`
+- [x] `test_replay__failure_reaches_children_before_requeue`, `test_replay__stale_propagator_cannot_mark_newer_run`
+- [x] `test_workflow__all_or_nothing`
+- [x] Docs: DSA §6.2, ARCHITECTURE §8–9
 
 ## Phase 5: API completeness: idempotency, listing, stats, cron, isolation (25 min)
 **Build**
@@ -128,19 +128,19 @@ minimum deliverable.
 **Gate**
 - [x] `test_idempotency__same_key_20_concurrent_one_job` ×20
 - [x] `test_pagination__cursor_walks_all_no_duplicates`
-- [ ] NOT BUILT: `test_cron__three_schedulers_one_job_per_tick`, `test_cron__missed_ticks_one_catch_up`
+- [x] `test_cron__three_schedulers_one_job_per_tick`, `test_cron__missed_ticks_one_catch_up`
 - [x] `test_isolation__a_cannot_read_list_cancel_replay_b_404`, `test_isolation__bad_key_401`
-- Docs: README endpoint list, Assumptions
+- [ ] Docs: README endpoint list, Assumptions (README deferred by the user to the end)
 
 ## Phase 6: Submission package (25 min; start at T−25 min no matter what)
 - [ ] README: the one command, demo keys, test command, kill command, test-to-requirement map, possibly-flaky tests, assumptions, driver choice, at-least-once guarantee, cron catch-up rule
-- [ ] ARCHITECTURE: all 10 questions, the diagram, AWS and 100× scaling, "What I left out and what I would build next"
-- [ ] DSA.md with the explain() output
-- [ ] Threat note (5–10 honest lines)
+- [x] ARCHITECTURE: all 10 questions, the diagram, AWS and 100× scaling, "What I left out and what I would build next"
+- [x] DSA.md with the explain() output
+- [x] Threat note (5–10 honest lines) (in ARCHITECTURE.md)
 - [ ] Decision notes (from `03-decision-log.md`); Known limitations
 - [ ] Demo screenshots for the 6 scenarios: normal run, killed worker, zombie rejected, fair sharing, retry → DLQ → replay, workflow with a failed parent
 - [ ] AI history export, secrets removed
-- [ ] **Fresh-clone check:** clone into a temp dir → one command → echo job succeeds
+- [x] **Fresh-clone check** (fresh copy of exactly the files git would commit, no `.env`, new volume, project `freshcheck`: healthy in 19 s, echo succeeded; repeat from a real clone after the final push): clone into a temp dir → one command → echo job succeeds
 - [ ] Final commit and push
 
 ## If behind schedule: what to drop first

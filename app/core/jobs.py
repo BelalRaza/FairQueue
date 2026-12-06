@@ -18,16 +18,25 @@ def parse_object_id(raw: str) -> ObjectId | None:
         return None
 
 
-def new_job_doc(tenant_id: str, body: JobCreate, now: datetime, settings: Settings) -> dict[str, Any]:
-    """A pending job. `now` must come from the database clock (db_now)."""
+def new_job_doc(
+    tenant_id: str, body: JobCreate, now: datetime, settings: Settings, parents: list[ObjectId] | None = None,
+    job_id: ObjectId | None = None,
+) -> dict[str, Any]:
+    """A pending job, or a blocked one if it has parents. `now` must come from the database clock (db_now).
+
+    A job with parents is inserted with needs_reconcile:true IN THE SAME INSERT (CLAUDE.md #9): a parent
+    may finish before the child exists, so the child must be rechecked, and if the API dies before
+    that recheck, maintenance does it.
+    """
+    parents = parents or []
     run_at = body.run_at if body.run_at is not None else now + timedelta(seconds=body.delay_seconds or 0)
     return {
-        "_id": ObjectId(),
+        "_id": job_id or ObjectId(),
         "tenant_id": tenant_id,
         "type": body.type,
         "payload": body.payload,
         "priority": body.priority,
-        "status": "pending",
+        "status": "blocked" if parents else "pending",
         "run_at": run_at,
         "attempts": 0,
         "max_attempts": body.max_attempts or settings.default_max_attempts,
@@ -39,13 +48,13 @@ def new_job_doc(tenant_id: str, body: JobCreate, now: datetime, settings: Settin
         "result": None,
         "last_error": None,
         "errors": [],
-        "parents": [],
-        "waiting_on": [],
-        "on_parent_failure": "cancel",
+        "parents": parents,
+        "waiting_on": list(parents),
+        "on_parent_failure": body.on_parent_failure,
         "canceled_by": None,
         # propagated:false exists ONLY on finished jobs whose outcome has not reached children yet.
         "propagated": True,
-        "needs_reconcile": False,
+        "needs_reconcile": bool(parents),
         "created_at": now,
         "updated_at": now,
         "started_at": None,

@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from pymongo.asynchronous.database import AsyncDatabase
 
-from app.api import dlq, health, jobs
+from app.api import dlq, health, jobs, schedules, workflows
 from app.config import Settings, get_settings
 from app.db import ensure_indexes, make_client, wait_for_mongo
 from app.errors import install_error_handlers
@@ -42,6 +42,8 @@ def create_app(db: AsyncDatabase | None = None, settings: Settings | None = None
     app.include_router(health.router)
     app.include_router(jobs.router)
     app.include_router(dlq.router)
+    app.include_router(workflows.router)
+    app.include_router(schedules.router)
     return app
 
 

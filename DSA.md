@@ -84,7 +84,22 @@ The O(T) terms (reading the tenants list and the fairness document) are fine for
 tenants. At 100× tenants we would keep a small "tenants with ready work" set instead of scanning
 every tenant (see ARCHITECTURE §10).
 
-## 6.2 Workflows: topological sort, cycle path, cascade — *not built yet (Phase 4)*
+## 6.2 Workflows: cycle detection, unblocking, cascade
+
+- **Cycle detection with the loop path:** iterative DFS with three colours (white = unvisited, grey =
+  on the current path, black = done) over the workflow's local graph, O(V + E). An edge to a grey node
+  is a loop, and the path is read off the grey stack: `a -> b -> c -> a` ("->" = depends on); a
+  self-dependency gives `a -> a`. Iterative, so a 500-deep chain can't hit Python's recursion limit
+  (tested). *Rejected:* Kahn's algorithm finds *that* a loop exists but needs a second walk for the path.
+- **No topological order needed for execution:** each job is `blocked` until its own `waiting_on` is
+  empty; the database state *is* the topological progress.
+- **Unblock:** one atomic pipeline update per child (`$setDifference`, then `$cond` on `$size`), so only
+  the removal of the last parent switches the status: exactly once, never early, idempotent.
+- **Cascade:** BFS from the failed job with a `seen` set. Each cancel is conditional on
+  `status:"blocked"`, so in a diamond the second path to the same job is a no-op (tested: each job
+  canceled once, with its cause). It terminates because the graph is acyclic, each node is visited at
+  most once, and only blocked jobs change. Cost O(V' + E') over the affected subgraph, each step one
+  indexed lookup on `children_by_parent` (`{parents: 1}`, multikey).
 
 ## 6.3 Fair queueing: virtual time (start-time fair queueing, unit cost)
 
