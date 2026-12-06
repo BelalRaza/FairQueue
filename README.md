@@ -292,7 +292,10 @@ The "one job per tick under a race" and "one catch-up after downtime" cases are 
 
 ## 3. Architecture
 
-<!-- IMAGE (optional, can replace the Mermaid diagram below): docs/images/architecture.png -->
+![System architecture: client, FastAPI, MongoDB, one-time seed and three workers](docs/diagrams/01-system-architecture.png)
+
+<details>
+<summary>The same diagram as text (Mermaid)</summary>
 
 ```mermaid
 flowchart LR
@@ -308,6 +311,8 @@ flowchart LR
     W3 <--> DB
     S["seed (runs once)"] --> DB
 ```
+
+</details>
 
 **The whole design rests on one idea: every guarantee is a single-document conditional update, and
 the update's filter carries the rule.** MongoDB makes a write to one document atomic. If each rule
@@ -357,7 +362,10 @@ stage and no collection scan ([DSA.md §6.1](DSA.md)).
 
 ### 4.1 Lifecycle
 
-<!-- IMAGE (optional, can replace the Mermaid diagram below): docs/images/job-lifecycle.png -->
+![Job lifecycle: blocked, pending, running, succeeded, dead, canceled](docs/diagrams/02-job-lifecycle.png)
+
+<details>
+<summary>Every transition, including SIGTERM release and cascade cancel (Mermaid)</summary>
 
 ```mermaid
 stateDiagram-v2
@@ -377,6 +385,8 @@ stateDiagram-v2
     canceled --> [*]
 ```
 
+</details>
+
 ### 4.2 Submit (API)
 
 1. The API hashes the `X-API-Key` and looks it up. A missing or unknown key → 401.
@@ -392,7 +402,9 @@ stateDiagram-v2
 
 ### 4.3 Claim (worker): one transaction
 
-<!-- IMAGE (optional, can replace the Mermaid diagram below): docs/images/claim-sequence.png -->
+![Weighted fair scheduling: one transaction reads state, picks a tenant, claims, charges and commits](docs/diagrams/04-weighted-fair-scheduling.png)
+
+The exact order of operations inside that transaction:
 
 ```mermaid
 sequenceDiagram
@@ -432,7 +444,7 @@ sequenceDiagram
 
 ### 4.5 Finish (worker): fenced writes
 
-<!-- IMAGE (optional): docs/images/lease-zombie-timeline.png -->
+![Crash recovery and fencing: worker A's token 1 expires, worker B claims with token 2, A's writes are rejected](docs/diagrams/03-crash-recovery-and-fencing.png)
 
 Every write a worker makes about its job uses the same filter:
 `{_id, fence: <my token>, status: "running", lease_until > $$NOW}`. Each write has one of three outcomes:
@@ -460,7 +472,7 @@ atomic update per child:
 | dead or canceled | `hold` | stays `blocked`; if the parent is replayed and succeeds, the child is released |
 | dead or canceled | `continue` | treated like a success |
 
-<!-- IMAGE (optional): docs/images/dag-cascade.png -->
+![Workflow dependencies: a child waits on two parents; cancel, hold and continue policies](docs/diagrams/05-workflow-dependencies.png)
 
 Delivery is marked done with `{_id, fence: F, status: S, propagated: false}` for the exact run that was
 delivered. A slow, stale deliverer therefore can never act for a newer run. Anything a crash leaves
@@ -476,6 +488,8 @@ undelivered is finished by maintenance.
 - **Unchecked children.** Children still marked `needs_reconcile: true` after 5 s are rechecked.
 
 ### 4.8 Cron (every worker's cron loop, every second)
+
+![Duplicate requests and cron ticks: unique indexes decide which insert wins](docs/diagrams/06-idempotency-and-cron.png)
 
 For each enabled schedule whose `next_run_at = T` is due:
 
