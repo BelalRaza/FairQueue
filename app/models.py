@@ -100,3 +100,10 @@ class JobOut(BaseModel):
     updated_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+
+class JobPage(BaseModel):
+    """One page of a list. Pass `next_cursor` back as `?cursor=` for the next page; null means the end."""
+
+    items: list[JobOut]
+    next_cursor: str | None = None

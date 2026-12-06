@@ -621,6 +621,16 @@ N = all jobs, P = pending jobs of the chosen tenant, R = running jobs, T = tenan
 22. When MongoDB is unreachable, every endpoint answers 503 `db_unavailable` with
     `Retry-After: 2` (not 500). Whether the job was created is only certain when
     `details.reason` is `ServerSelectionTimeoutError`.
+23. A SIGTERM release refunds the attempt but not the tenant's fairness charge: the claim did use
+    a turn.
+24. Cancel answers 200 with the canceled job (pending/blocked) or 202 with the job and
+    `cancel_requested: true` (running). A canceled job is not a dead job: it is not in the DLQ and
+    cannot be replayed.
+25. Replay clears `cancel_requested` and `finished_at`, sets `run_at` to now (DB clock), and keeps
+    `errors`, `last_error` and `fence`. If the dead run's outcome is still waiting to reach its
+    children and can't be delivered yet, replay answers 409 and changes nothing.
+26. `GET /dlq` lists newest first (`_id` descending), `limit` 1–200 (default 50), and returns
+    `next_cursor` (pass it back as `?cursor=`).
 
 ---
 

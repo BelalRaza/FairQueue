@@ -42,6 +42,15 @@ COMMIT_MAX_ATTEMPTS = 3
 CLAIM_SORT: list[tuple[str, int]] = [("priority", -1), ("run_at", 1), ("_id", 1)]
 
 
+@dataclass
+class ClaimStats:
+    """Optional counters for experiments (R7): transactions tried, conflicts, and give-ups."""
+
+    transactions: int = 0
+    conflicts: int = 0
+    gave_up: int = 0
+
+
 class ClaimUncertain(Exception):
     """The commit's outcome is unknown. The caller must NOT run the handler; lease expiry recovers the job."""
 
@@ -86,21 +95,28 @@ def fairness_order(tenants: list[dict[str, Any]], state: dict[str, Any]) -> list
 
 
 async def claim_next(
-    db: AsyncDatabase, settings: Settings, worker_id: str, rng: random.Random | None = None
+    db: AsyncDatabase, settings: Settings, worker_id: str, rng: random.Random | None = None,
+    stats: ClaimStats | None = None,
 ) -> Claim | None:
     """Claim the next job fairly, or return None if nothing is ready (or contention persisted)."""
     rng = rng or random.Random()
     for attempt in range(TXN_MAX_ATTEMPTS):
         now = await db_now(db)
+        if stats is not None:
+            stats.transactions += 1
         try:
             return await _claim_once(db, settings, worker_id, now)
         except PyMongoError as exc:
             if exc.has_error_label("TransientTransactionError"):
+                if stats is not None:
+                    stats.conflicts += 1
                 # Another claim committed first (write conflict on scheduler_state or the job).
                 # Back off with jitter instead of retrying in a tight loop.
                 await asyncio.sleep(rng.uniform(0, min(0.2, 0.005 * (2 ** attempt))))
                 continue
             raise
+    if stats is not None:
+        stats.gave_up += 1
     log.info("event=claim_contention worker=%s attempts=%s", worker_id, TXN_MAX_ATTEMPTS)
     return None
 

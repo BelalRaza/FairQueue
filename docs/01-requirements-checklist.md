@@ -32,18 +32,18 @@ things the graders will test themselves.
 - [ ] Same Idempotency-Key ×20 concurrently → exactly one job [TEST]
 - [ ] `GET /jobs/{id}` incl. status, attempts, result/error, parents AND children
 - [ ] `GET /jobs` filter by status & type, **cursor** pagination
-- [ ] `POST /jobs/{id}/cancel`
+- [x] `POST /jobs/{id}/cancel`
 - [ ] `POST /schedules`, `GET /schedules`, `DELETE /schedules/{id}`
-- [ ] `GET /dlq`, `POST /dlq/{id}/replay`
+- [x] `GET /dlq`, `POST /dlq/{id}/replay`
 - [ ] `GET /stats` (counts by status), `GET /health` (API + DB up)
 - [ ] `POST /workflows` (from 5.5)
 - [x] Bad input → **422** with clear message; one consistent error format
 
 ## Workers (4.4)
 - [x] Separate process (not a thread in the API); loop: claim → run → record
-- [ ] Heartbeat renews lease on a timer while running
+- [x] Heartbeat renews lease on a timer while running
 - [ ] Built-in types: `echo`, `sleep`, `fail`, `flaky`
-- [ ] SIGTERM: stop claiming; finish current job OR give the lease back cleanly
+- [x] SIGTERM: stop claiming; finish current job OR give the lease back cleanly
 - [ ] Workers don't know about each other; they share only the DB
 
 ## Cron (4.5)
@@ -52,27 +52,27 @@ things the graders will test themselves.
 - [ ] Missed ticks → at most ONE catch-up job per schedule (rule written in README) [TEST]
 
 ## Cancel (4.6)
-- [ ] pending/blocked → `canceled` immediately
-- [ ] running → cancel-requested; worker sees it at next heartbeat; later worker writes rejected; final `canceled` [TEST]
-- [ ] Already finished → **409** [TEST]
+- [ ] pending/blocked → `canceled` immediately — partly: pending tested; `blocked` exists from Phase 4
+- [x] running → cancel-requested; worker sees it at next heartbeat; later worker writes rejected; final `canceled` [TEST]
+- [x] Already finished → **409** [TEST]
 
 ## 5.1 Lease-based claiming
-- [ ] Two workers never hold the same job, even under a burst [TEST: 50 concurrent claimers]
+- [x] Two workers never hold the same job, even under a burst [TEST: 50 concurrent claimers]
 - [x] Claim is ONE atomic DB operation — never read-then-update (graders look for this in the AI history)
 - [x] Default lease 30 s; heartbeat ≈ lease/3; both are settings
-- [ ] Expired lease → claimable again, with NO separate cleanup job, works with one worker alive [TEST]
-- [ ] Every claim = one attempt; a job that keeps killing workers ends in DLQ
-- [ ] All lease times from the DB server clock; worker clock may be off by ±60 s [TEST]
-- [ ] Worker may use a monotonic timer only for "have I run too long"
+- [x] Expired lease → claimable again, with NO separate cleanup job, works with one worker alive [TEST]
+- [x] Every claim = one attempt; a job that keeps killing workers ends in DLQ
+- [x] All lease times from the DB server clock; worker clock may be off by ±60 s [TEST] (Python clock shifted ±60 s + source scan; OS clock not shifted, see ARCHITECTURE §5)
+- [x] Worker may use a monotonic timer only for "have I run too long"
 - [ ] Idle workers wait a short random pause (no DB hammering)
-- [ ] README states: at-least-once execution, at-most-one saved result, what that means for handler authors
+- [x] README states: at-least-once execution, at-most-one saved result, what that means for handler authors
 
 ## 5.2 Fencing tokens
 - [x] Per-job counter, +1 atomically on each claim, value returned to worker
-- [ ] Heartbeat, success, failure, result writes all carry (job id, token); checked inside the same update — partly: all go through `_fenced_write`; rejection proven for heartbeat only (zombie test in Phase 2)
-- [ ] Mismatch → nothing written, worker told it lost the lease; worker stops and discards result
-- [ ] Token only grows — across retries AND DLQ replays
-- [ ] Zombie case: A(token 1) frozen → B(token 2) finishes → A's writes rejected, B's result kept [TEST]
+- [x] Heartbeat, success, failure, result writes all carry (job id, token); checked inside the same update (zombie + gap tests)
+- [x] Mismatch → nothing written, worker told it lost the lease; worker stops and discards result (LOST/CANCELED stop the handler; cancel test)
+- [x] Token only grows — across retries AND DLQ replays
+- [x] Zombie case: A(token 1) frozen → B(token 2) finishes → A's writes rejected, B's result kept [TEST]
 
 ## 5.3 Fair scheduling
 - [ ] Pick tenant by fairness FIRST, then job by priority + age
@@ -85,13 +85,13 @@ things the graders will test themselves.
 - [ ] Must be DRR or virtual-time style — weighted random alone is NOT accepted
 
 ## 5.4 Retries / backoff / DLQ
-- [ ] Failure = handler error, timeout, or lease expiry; attempts left → `pending` with new run time
-- [ ] Delay before attempt N+1 = `min(cap, base × 2^(N-1))` × jitter in [0.5, 1.0]; base 2 s, cap 300 s; all three are settings [TEST] — partly: first-retry range tested; growth and cap untested
+- [x] Failure = handler error, timeout, or lease expiry; attempts left → `pending` with new run time
+- [x] Delay before attempt N+1 = `min(cap, base × 2^(N-1))` × jitter in [0.5, 1.0]; base 2 s, cap 300 s; all three are settings [TEST]
 - [x] `PermanentError` → DLQ immediately [TEST]
-- [ ] `timeout_seconds` (default 300): worker stops renewing, run counts as failed
-- [ ] Attempts exhausted → `dead`; keep last 10 errors (time, worker id, attempt, message)
-- [ ] Replay: dead → pending, attempts = 0, history kept, token keeps growing [TEST]
-- [ ] Replay of a non-dead job → **409**; repeated replay creates no extra work [TEST]
+- [x] `timeout_seconds` (default 300): worker stops renewing, run counts as failed
+- [x] Attempts exhausted → `dead`; keep last 10 errors (time, worker id, attempt, message)
+- [x] Replay: dead → pending, attempts = 0, history kept, token keeps growing [TEST]
+- [x] Replay of a non-dead job → **409**; repeated replay creates no extra work [TEST]
 
 ## 5.5 DAG
 - [ ] `depends_on`; job `blocked` while any parent unfinished; last parent succeeds → `pending` (own `run_at` still applies)
@@ -120,11 +120,11 @@ things the graders will test themselves.
 - [ ] Grader flow works: clean clone → one command → healthy → demo key → job succeeds
 
 ## 8 Tests (real Mongo, no mocks for concurrency, no long sleeps, ~20 rounds for races, descriptive names)
-- [ ] Tenant isolation  - [ ] Claiming (50 claimers)  - [ ] Lease expiry  - [ ] Crash recovery (real kill)
-- [ ] Fencing  - [ ] Clock skew  - [ ] Fairness (share, late tenant, idle tenant)  - [ ] Priority & delay
-- [ ] Retries (growth, jitter range, cap, PermanentError)  - [ ] DLQ (history, replay, double replay)
+- [ ] Tenant isolation (jobs + DLQ done; schedules later)  - [x] Claiming (50 claimers)  - [x] Lease expiry  - [x] Crash recovery (real kill)
+- [x] Fencing  - [x] Clock skew  - [ ] Fairness (share, late tenant, idle tenant)  - [ ] Priority & delay
+- [x] Retries (growth, jitter range, cap, PermanentError)  - [x] DLQ (history, replay, double replay)
 - [ ] Idempotency (×20)  - [ ] Cron (3 workers, missed ticks)  - [ ] DAG (loop, self-loop, simultaneous parents)
-- [ ] Cascade (cancel/hold/continue, diamond)  - [ ] Cancel (running, finished → 409)
+- [ ] Cascade (cancel/hold/continue, diamond)  - [x] Cancel (running, finished → 409)
 - [ ] README: map test file → requirement; list tests that might be flaky
 
 ## 9 ARCHITECTURE doc (2–3 pages, ≥1 diagram, written while building)

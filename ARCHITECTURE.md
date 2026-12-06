@@ -1,6 +1,6 @@
 # Architecture
 
-> **Draft, Phase 1.** Sections 1–3 describe code that exists and is tested. Sections 4–10 are
+> **Draft, Phase 2.** Sections 1–5 and 7 describe code that exists and is tested. The rest are
 > written in the phase that builds them; until then they are marked *not built yet*.
 
 **The one idea everything rests on:** every guarantee is a single-document conditional update,
@@ -38,7 +38,7 @@ database.
 | `mongo` | MongoDB 7 as a single-node replica set (transactions need one). Its healthcheck runs `rs.initiate` on first boot, so a fresh volume needs no manual step. |
 | `seed` | One-shot, idempotent: creates the 3 demo tenants (API keys stored as SHA-256) and the fairness document. Safe to re-run. |
 | `api` | FastAPI. Authenticates the `X-API-Key`, validates the body (Pydantic), inserts the job with `run_at` taken from the **database clock**, and reads jobs back. It never runs jobs. |
-| `worker` ×3 | Separate processes. Loop: claim (one transaction) → first fenced heartbeat → run the handler with a heartbeat task and a timeout → fenced finish. Idle workers sleep a random 0.2–1.0 s. |
+| `worker` ×3 | Separate processes. Job loop: claim (one transaction) → first fenced heartbeat → run the handler with a heartbeat task and a timeout → fenced finish. Idle workers sleep a random 0.2–1.0 s. A **maintenance loop** runs beside it in every worker (every 1 s): it recovers expired leases, so one surviving worker is enough. |
 
 **Life of a job (Phase 1):** `POST /jobs` → `pending` → a worker claims it (`running`,
 `fence + 1`, lease set from `$$NOW`) → handler runs → `succeeded` with the result, or on error
@@ -71,7 +71,7 @@ database.
 | Name | Key | Partial on | Used by |
 |---|---|---|---|
 | `claim_pending` | `tenant_id 1, priority -1, run_at 1, _id 1` | `status: "pending"` | the claim (see DSA §6.1) |
-| `running_by_lease` | `lease_until 1` | `status: "running"` | finding expired leases *(Phase 2)* |
+| `running_by_lease` | `lease_until 1` | `status: "running"` | finding expired leases (maintenance) |
 | `children_by_parent` | `parents 1` | | `GET /jobs/{id}` children; unblocking *(Phase 4)* |
 | `idempotency_key_unique` | `tenant_id, idempotency_key` (unique) | key is a string | exactly-once submit *(Phase 3)* |
 | `cron_tick_unique` | `schedule_id, schedule_tick` (unique) | `schedule_id` exists | one job per tick *(Phase 5)* |
@@ -125,7 +125,7 @@ abort; return None
 - *Reply to the commit is lost* (`UnknownTransactionCommitResult`): commit is retried up to 3
   times (commit is safe to retry). If the outcome is still unknown, the worker **does not run the
   handler** (`ClaimUncertain`). If the commit did land, the job sits `running` until its lease
-  expires, then is treated as a failed attempt *(lease recovery is Phase 2)*. Cost: one attempt
+  expires, then maintenance treats it as a failed attempt (§4). Cost: one attempt
   used without running. Benefit: a handler never runs for a claim that might not exist.
 - *Commit confirmed, but slow:* the handler still waits for **one fenced heartbeat** to succeed.
   That write only matches if `fence` is ours, `status` is `running` and `lease_until > $$NOW`. If
@@ -136,10 +136,90 @@ abort; return None
 transactions specification and our code handles both labels, but no test drops a reply on
 purpose yet.
 
-## 4. Lease timeline and the zombie worker — *not built yet (Phase 2)*
-## 5. Time sources — *not built yet (Phase 2)*
+## 4. Lease timeline, the zombie worker, and where the token is checked
+
+```
+DB time ─────────────────────────────────────────────────────────────────────►
+A claims (fence 1, lease_until = now+30s)
+│ heartbeat every 10 s: lease_until = $$NOW + 30 s  (fenced: only while still valid)
+│        A freezes ✗ (GC pause, network cut, SIGKILL…)
+│                         lease_until ─┤ A's lease is over: every A write now matches nothing
+│                                      │ maintenance (any worker): expired → failed attempt
+│                                      │   → pending, run_at = now + backoff, error "lease expired"
+│                                      │                 B claims (fence 2) … B completes ✓ (fence 2)
+│                                      │ A wakes: heartbeat/complete/fail with fence 1 → 0 matched → "lost lease"
+```
+
+**Where the token is checked:** inside the filter of every worker write (heartbeat, complete, fail,
+release, cancel finalization), in the same atomic update:
+`{_id, fence: <mine>, status: "running", lease_until > $$NOW}` (`app/core/fencing.py`).
+Never by a separate read. A write that matches nothing tells the worker it lost the job: it cancels
+the handler and throws the result away.
+
+Two cases are tested separately:
+- *The gap* (`test_lease__expired_worker_write_rejected_before_reclaim`): the lease is over but no one
+  has recovered the job yet. A's writes are still rejected, because the filter compares
+  `lease_until` with the DB's `$$NOW`, not with "has someone else claimed it".
+- *The zombie* (`test_fencing__zombie_heartbeat_complete_fail_rejected_new_result_kept`): A's
+  heartbeat, complete and fail are rejected both while B runs and after B finished; B's result and
+  fence 2 stay.
+
+**Recovery is the exact complement of the live filter:** maintenance only touches
+`{fence: F, status: "running", lease_until <= $$NOW}`. A job is always either writable by its holder
+or recoverable, never both, so there is no moment where both act. Two workers recovering the same
+job: one matches, the other matches nothing.
+
+**An expired lease is a failed attempt** (the brief): backoff and retry, `dead` when attempts run
+out (this is what stops a *poison job* that kills every worker that touches it), or `canceled` if a
+cancel was requested. **Real-process proof:** `test_crash__sigkill_mid_job_finishes_on_other_worker_attempts_correct`
+SIGKILLs a worker subprocess mid-job; another process finishes it with `attempts: 2`, `fence: 2`.
+Measured in Compose with the default 30 s lease: reclaimed **32 s** after the kill.
+
+**Cancel of a running job:** the API sets `cancel_requested` (202). The holder's next fenced write
+(heartbeat ≤ 10 s later) matches the "cancel requested" branch, finalizes `canceled` without saving
+a result, and the worker stops the handler. If the holder is dead, maintenance finalizes `canceled`
+when the lease expires.
+
+**SIGTERM:** the worker stops claiming, keeps heartbeating, and gives the handler up to
+`SHUTDOWN_GRACE_SECONDS` (25 s; Compose waits 40 s before SIGKILL). If it finishes, its result is
+saved normally. If not, the worker **releases** the job: back to `pending` at once with the attempt
+refunded (a shutdown is not the job's fault). The fence is not lowered. Verified with a real
+`docker stop`.
+
+## 5. Time sources
+
+| Decision | Clock | How |
+|---|---|---|
+| Lease start, renewal, expiry | DB | `lease_until = $$NOW + lease` inside the update; the live filter compares with `$$NOW` |
+| `run_at` on submit, on retry | DB | `db_now()` (the `hello` command's `localTime`) on submit; `$$NOW + backoff` on retry |
+| "Is this job due?" (claim) | DB | `run_at <= db_now()` read just before the claim transaction |
+| Expired-lease scan | DB | candidates by `lease_until <= db_now()`, then `$$NOW` again in the fenced update |
+| "Has my handler run too long?" | worker, **monotonic** | `loop.time()`; a wall-clock jump can't move it |
+| Worker self-fence | worker, **monotonic** | no successful heartbeat for one full lease → stop the handler |
+
+Python's wall clock (`datetime.now()`, `time.time()`) is not used anywhere in `app/`; a test scans
+the source for it. A second test shifts the worker's `time.time` by ±60 s and checks the lease still
+follows DB time and a job due in 30 s is not claimed early. *Limit:* that test shifts Python's view
+of the clock, not the container's OS clock (Docker containers share the host kernel clock).
+
 ## 6. Fairness in plain words, and its DB cost — *not built yet (Phase 3)*
-## 7. Retries and the dead-letter queue — *not built yet (Phase 2)*
+
+## 7. Retries and the dead-letter queue
+
+- **What counts as a failure:** the handler raised, ran past `timeout_seconds` (default 300), or its
+  lease expired. Each claim is one attempt.
+- **Delay before attempt N+1:** `min(cap, base · 2^(N−1)) · U(0.5, 1.0)`, base 2 s, cap 300 s, both
+  from env. A pure function (`app/core/retry.py`), applied in the DB as `run_at = $$NOW + delay`.
+  The jitter spreads out retries of jobs that failed together.
+- **`PermanentError`:** straight to `dead`, no retries left unused or not.
+- **Dead:** when attempts run out. The job keeps its last 10 errors `{at, worker_id, attempt,
+  message}` (`$slice` in the same update). `GET /dlq` lists the tenant's dead jobs, newest first,
+  keyset-paginated on `_id`.
+- **Replay** (`POST /dlq/{id}/replay`), replay-first: if the dead run's outcome hasn't reached its
+  children yet, deliver it first; then requeue with one conditional update keyed to that run,
+  `{_id, tenant_id, status: "dead", fence: F, propagated: true}` → `pending`, `attempts: 0`. Error
+  history and fence are kept; the next claim raises the fence. Replaying a job that isn't dead, or a
+  second time, is 409 and creates no work.
 ## 8. Workflows (DAG) and cascade cancel — *not built yet (Phase 4)*
 ## 9. Failure halfway — *not built yet*
 ## 10. AWS and 100× scaling — *not built yet*

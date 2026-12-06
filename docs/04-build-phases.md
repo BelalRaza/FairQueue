@@ -71,17 +71,17 @@ minimum deliverable.
 - SIGTERM release (refunds the attempt); worker self-fence.
 
 **Gate tests** (names follow `test_<area>__<what_is_proven>`):
-- [ ] `test_claiming__50_concurrent_claimers_each_job_exactly_once` ×20: no duplicates, no missing jobs (R7)
-- [ ] `test_lease__expired_worker_write_rejected_before_reclaim` (the gap)
-- [ ] `test_lease__reclaimed_after_expiry_not_before`
-- [ ] `test_fencing__zombie_heartbeat_complete_fail_rejected_new_result_kept`
-- [ ] `test_clock_skew__worker_clock_plus_minus_60s_follows_db_lease`
-- [ ] `test_crash__sigkill_mid_job_finishes_on_other_worker_attempts_correct` (real subprocess)
-- [ ] `test_retries__backoff_growth_jitter_range_cap`, `test_retries__permanent_error_skips_retries`
-- [ ] `test_dlq__exhausted_job_dead_with_history`, `test_dlq__second_replay_409_no_extra_work`
-- [ ] `test_cancel__running_job_later_writes_rejected_final_canceled`, `test_cancel__finished_job_409`
-- [ ] Manual Compose check: `docker kill -s SIGKILL scheduler-worker-2` during a `sleep` job → the job finishes on another worker
-- Docs: ARCHITECTURE §3–5 and §7; the at-least-once guarantee in the README
+- [x] `test_claiming__50_concurrent_claimers_each_job_exactly_once` ×20: no duplicates, no missing jobs (R7)
+- [x] `test_lease__expired_worker_write_rejected_before_reclaim` (the gap)
+- [x] `test_lease__reclaimed_after_expiry_not_before`
+- [x] `test_fencing__zombie_heartbeat_complete_fail_rejected_new_result_kept`
+- [x] `test_clock_skew__worker_clock_plus_minus_60s_follows_db_lease`
+- [x] `test_crash__sigkill_mid_job_finishes_on_other_worker_attempts_correct` (real subprocess)
+- [x] `test_retries__backoff_growth_jitter_range_cap`, `test_retries__permanent_error_skips_retries` (exists as Phase 1's `test_retries__permanent_error_goes_to_dead_without_retry`)
+- [x] `test_dlq__exhausted_job_dead_with_history`, `test_dlq__second_replay_409_no_extra_work`
+- [x] `test_cancel__running_job_later_writes_rejected_final_canceled`, `test_cancel__finished_job_409`
+- [x] Manual Compose check: `docker kill -s SIGKILL scheduler-worker-2` during a `sleep` job → the job finishes on another worker (killed the worker actually holding the job, which was worker-1; reclaimed after 32 s; decision log #14)
+- [x] Docs: ARCHITECTURE §3–5 and §7; the at-least-once guarantee in the README
 
 ## Phase 3: Fairness proof and the R6 experiment (15 min)
 **Build:** a test-only hook (`TEST_PAUSE_BEFORE_COMMIT_S`, default 0) that pauses after the `scheduler_state` write and before commit.

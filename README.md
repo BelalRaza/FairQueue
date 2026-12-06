@@ -1,9 +1,9 @@
 # FairQueue: a distributed job scheduler (FastAPI + MongoDB)
 
-> **Status: Phase 1 (walking skeleton).** You can submit a job with a demo key, a worker claims it
-> fairly (one transaction), runs it and saves the result; `GET /jobs/{id}` reads it back. Leases
-> expiring, cancel, DLQ endpoints, workflows and cron arrive in later phases; see *Known
-> limitations* at the end (kept honest as we go).
+> **Status: Phase 2 (leases, fencing, recovery, retries, DLQ, cancel).** Jobs survive worker
+> crashes (the lease expires and another worker retries the job), zombie workers can't overwrite
+> results, failures back off and end in the dead-letter queue, and jobs can be canceled and replayed.
+> Workflows, cron, listing and stats arrive in later phases; see *Known limitations* (kept honest).
 
 ## Run it (one command)
 
@@ -54,6 +54,19 @@ fails; `{"permanent": true}` sends it straight to the dead-letter state), `flaky
 is saved*. A worker that loses its lease (crash, freeze, network cut) may have started your
 handler, and another worker will run it again. Make handlers idempotent.
 
+## Cancel, dead-letter queue, replay
+
+```bash
+curl -s -X POST localhost:8000/jobs/<id>/cancel -H 'X-API-Key: dk_alpha_7f3a9c2e51b84d60'
+curl -s localhost:8000/dlq -H 'X-API-Key: dk_alpha_7f3a9c2e51b84d60'            # ?limit=&cursor=
+curl -s -X POST localhost:8000/dlq/<id>/replay -H 'X-API-Key: dk_alpha_7f3a9c2e51b84d60'
+```
+
+- Cancel: `pending` → `canceled` now (200); `running` → cancel requested, the worker stops it at its
+  next heartbeat (202); already finished → 409.
+- Replay: `dead` → `pending` with attempts reset; error history and fencing token are kept. A job
+  that is not dead (including a second replay) → 409.
+
 ## Errors
 
 Every error uses one shape: `{"error": {"code", "message", "details"}}`.
@@ -78,10 +91,26 @@ Tests use a separate `scheduler_test` database, so they never touch the demo dat
 docker kill -s SIGKILL scheduler-worker-2
 ```
 
+That worker may be idle. To kill **the worker running a given job**: its `worker_id` is
+`<container hostname>-<suffix>`, and Docker accepts the hostname as a container id:
+
+```bash
+curl -s localhost:8000/jobs/<id> -H 'X-API-Key: dk_alpha_7f3a9c2e51b84d60'   # read "worker_id"
+docker kill -s SIGKILL <the part of worker_id before the last dash>
+```
+
+With the default 30 s lease, another worker picks the job up about 30–32 s later (measured: 32 s),
+with `attempts` and `fencing_token` both one higher. `docker compose up -d` brings the killed worker
+back. `docker stop <same id>` instead sends SIGTERM: the worker gets up to 25 s to finish, then hands
+the job back with the attempt refunded.
+
 ## Known limitations
-- Phase 1: only `POST /jobs` and `GET /jobs/{id}` exist. No list, cancel, DLQ, schedules,
-  workflows or stats endpoints yet.
-- An expired lease is not recovered yet (Phase 2): if a worker dies mid-job, that job stays
-  `running`.
+- No `GET /jobs` list, schedules, workflows or stats endpoints yet.
+- Claim contention: every claim writes the one fairness document, so concurrent claims are
+  serialized. Correct under 50 concurrent claimers (20/20 rounds, no duplicates, no missing jobs),
+  but at that load about 86% of claim transactions abort and retry (~85 claims/s). With 3
+  workers contention should be far lower; that is measured in Phase 3, not assumed here.
+- If a worker dies between finishing a job and marking its outcome delivered, the flag stays
+  unmarked until replay or the Phase 4 repair loop. Harmless now (no job has children yet).
 - No `Idempotency-Key` yet (Phase 3/4): retrying a `POST /jobs` after a 503 or a timeout may create
   a second job.
