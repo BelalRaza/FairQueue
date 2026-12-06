@@ -202,7 +202,19 @@ the source for it. A second test shifts the worker's `time.time` by ±60 s and c
 follows DB time and a job due in 30 s is not claimed early. *Limit:* that test shifts Python's view
 of the clock, not the container's OS clock (Docker containers share the host kernel clock).
 
-## 6. Fairness in plain words, and its DB cost — *not built yet (Phase 3)*
+## 6. Fairness in plain words, and its DB cost
+
+Each tenant has a virtual clock that advances by `1/weight` per job served. The scheduler serves the
+tenant whose clock is furthest behind; a returning idle tenant is lifted to the current global clock,
+so it cannot save up turns. Inside that tenant, the highest-priority, longest-ready job runs. State is
+one document (`scheduler_state`), read and written only inside the claim transaction. Measured (R9):
+weights 1:1:3 → **20.0 / 20.0 / 60.0 %** over 1,000 claims with 3 concurrent claimers.
+
+**DB cost per claim:** one transaction = read state (1 doc) + read tenants (T docs) + usually one indexed
+`find_one_and_update` + one state write. Every claim writes the same document, so claims serialize:
+~31 % of transactions retry with 3 claimers, ~86 % with 50 (still correct). **R6:** if a worker dies after
+the state write and before commit, both writes roll back, but all claiming waits until MongoDB aborts
+the orphaned transaction: measured **11.6–15.0 s** with `transactionLifetimeLimitSeconds=10`.
 
 ## 7. Retries and the dead-letter queue
 
@@ -220,7 +232,7 @@ of the clock, not the container's OS clock (Docker containers share the host ker
   `{_id, tenant_id, status: "dead", fence: F, propagated: true}` → `pending`, `attempts: 0`. Error
   history and fence are kept; the next claim raises the fence. Replaying a job that isn't dead, or a
   second time, is 409 and creates no work.
-## 8. Workflows (DAG) and cascade cancel — *not built yet (Phase 4)*
+## 8. Workflows (DAG) and cascade cancel — *not built (out of time); design in `docs/02-architecture.md` §5.8*
 ## 9. Failure halfway — *not built yet*
 ## 10. AWS and 100× scaling — *not built yet*
 ## What I left out, and what I would build next — *not written yet*

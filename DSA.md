@@ -86,4 +86,27 @@ every tenant (see ARCHITECTURE §10).
 
 ## 6.2 Workflows: topological sort, cycle path, cascade — *not built yet (Phase 4)*
 
-## 6.3 Fair queueing — *not built yet (Phase 3)*
+## 6.3 Fair queueing: virtual time (start-time fair queueing, unit cost)
+
+**How it picks.** For each tenant with ready work, start tag `S = max(vtime[t], vclock)`. Serve the
+lowest `S` (ties by tenant id); charge `vtime[t] = S + 1/weight[t]`, `vclock = S`.
+
+**Worked example (alpha 1, beta 1, gamma 3, all backlogged):**
+
+| Claim | S alpha | S beta | S gamma | Served | Charge |
+|---|---|---|---|---|---|
+| 1 | 0 | 0 | 0 | alpha (tie → lowest id) | alpha → 1 |
+| 2 | 1 | 0 | 0 | beta | beta → 1 |
+| 3 | 1 | 1 | 0 | gamma | gamma → 1/3 |
+| 4 | 1 | 1 | 1/3 | gamma | gamma → 2/3 |
+| 5 | 1 | 1 | 2/3 | gamma | gamma → 1 |
+
+Every 5 claims: 1 / 1 / 3, i.e. 20 / 20 / 60 % (measured exactly that over 1,000 claims).
+
+**Why proportional:** a claim advances a tenant's clock by `1/w` and the lowest clock is always served,
+so backlogged clocks stay within one step of each other; equal clock advance means claims ∝ `w`.
+**No banked credit:** `max(vtime, vclock)` lifts a returning idle tenant to "now"
+(`test_fairness__idle_tenant_gets_no_burst`). **Concurrent updates:** the state doc is written last
+inside the claim transaction; two concurrent claims conflict, one retries with fresh state, so each
+committed claim is charged exactly once (R9 test checks `vtime[t] == claims[t]/w[t]`).
+**Cost per decision:** O(T log T) ranking + O(T) reads + usually one O(log W + L) probe; not O(jobs).

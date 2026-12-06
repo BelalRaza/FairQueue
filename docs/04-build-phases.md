@@ -87,16 +87,16 @@ minimum deliverable.
 **Build:** a test-only hook (`TEST_PAUSE_BEFORE_COMMIT_S`, default 0) that pauses after the `scheduler_state` write and before commit.
 
 **Gate**
-- [ ] `test_fairness__weights_1_1_3_within_5_points_over_1000_claims` with 3 concurrent claimers (R9)
-- [ ] `test_fairness__late_small_tenant_starts_quickly_behind_backlog`
-- [ ] `test_fairness__idle_tenant_gets_no_burst`
-- [ ] `test_priority__higher_first_within_tenant`, `test_delay__never_starts_early`
-- [ ] **R6 experiment:** a subprocess claimer pauses at the hook and gets SIGKILLed.
+- [x] `test_fairness__weights_1_1_3_within_5_points_over_1000_claims` with 3 concurrent claimers (R9)
+- [x] `test_fairness__late_small_tenant_starts_quickly_behind_backlog`
+- [x] `test_fairness__idle_tenant_gets_no_burst`
+- [x] `test_priority__higher_first_within_tenant`, `test_delay__never_starts_early`
+- [x] **R6 experiment:** a subprocess claimer pauses at the hook and gets SIGKILLed.
   - Assert the job is still `pending` with an unchanged fence, and `scheduler_state` is unchanged.
   - Measure the seconds until another claimer succeeds. Record the number in the decision log and in ARCHITECTURE.
-- Docs: DSA §6.3 (worked example, proof, cost), ARCHITECTURE §6
+- [x] Docs: DSA §6.3 (worked example, proof, cost), ARCHITECTURE §6
 
-## Phase 4: DAG, workflows, cascade, replay-first (35 min)
+## Phase 4: DAG, workflows, cascade, replay-first (35 min) — NOT BUILT (out of time, decision log #19)
 **Build**
 - `depends_on` on `POST /jobs`: same-tenant check, `waiting_on`, `needs_reconcile` in the same insert, then the recheck.
 - Propagation:
@@ -126,10 +126,10 @@ minimum deliverable.
 - Isolation audit of every endpoint.
 
 **Gate**
-- [ ] `test_idempotency__same_key_20_concurrent_one_job` ×20
-- [ ] `test_pagination__cursor_walks_all_no_duplicates`
-- [ ] `test_cron__three_schedulers_one_job_per_tick`, `test_cron__missed_ticks_one_catch_up`
-- [ ] `test_isolation__a_cannot_read_list_cancel_replay_b_404`, `test_isolation__bad_key_401`
+- [x] `test_idempotency__same_key_20_concurrent_one_job` ×20
+- [x] `test_pagination__cursor_walks_all_no_duplicates`
+- [ ] NOT BUILT: `test_cron__three_schedulers_one_job_per_tick`, `test_cron__missed_ticks_one_catch_up`
+- [x] `test_isolation__a_cannot_read_list_cancel_replay_b_404`, `test_isolation__bad_key_401`
 - Docs: README endpoint list, Assumptions
 
 ## Phase 6: Submission package (25 min; start at T−25 min no matter what)

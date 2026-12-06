@@ -22,20 +22,20 @@ things the graders will test themselves.
 
 ## Jobs (4.2)
 - [x] Fields: id, tenant, type, payload (JSON ≤ 64 KB), priority, status, run time, attempts, max attempts, result/error, created/updated
-- [ ] Priority 0–9; higher first inside a tenant; ties → longest-waiting first [TEST]
-- [ ] `run_at` (UTC) or `delay_seconds`; never starts before run time [TEST] — partly: `test_delay__…` covers `delay_seconds`; explicit future `run_at` untested
+- [x] Priority 0–9; higher first inside a tenant; ties → longest-waiting first [TEST]
+- [x] `run_at` (UTC) or `delay_seconds`; never starts before run time [TEST]
 - [x] `max_attempts` 1–10, default 3
 - [ ] Statuses: `blocked`, `pending`, `running`, `succeeded`, `dead`, `canceled`
 
 ## API (4.3)
 - [ ] `POST /jobs` (type, payload, priority, run time, max attempts, parent ids) + `Idempotency-Key` header
-- [ ] Same Idempotency-Key ×20 concurrently → exactly one job [TEST]
+- [x] Same Idempotency-Key ×20 concurrently → exactly one job [TEST]
 - [ ] `GET /jobs/{id}` incl. status, attempts, result/error, parents AND children
-- [ ] `GET /jobs` filter by status & type, **cursor** pagination
+- [x] `GET /jobs` filter by status & type, **cursor** pagination
 - [x] `POST /jobs/{id}/cancel`
 - [ ] `POST /schedules`, `GET /schedules`, `DELETE /schedules/{id}`
 - [x] `GET /dlq`, `POST /dlq/{id}/replay`
-- [ ] `GET /stats` (counts by status), `GET /health` (API + DB up)
+- [x] `GET /stats` (counts by status), `GET /health` (API + DB up)
 - [ ] `POST /workflows` (from 5.5)
 - [x] Bad input → **422** with clear message; one consistent error format
 
@@ -75,14 +75,14 @@ things the graders will test themselves.
 - [x] Zombie case: A(token 1) frozen → B(token 2) finishes → A's writes rejected, B's result kept [TEST]
 
 ## 5.3 Fair scheduling
-- [ ] Pick tenant by fairness FIRST, then job by priority + age
-- [ ] Weights 1,1,3 → ~20/20/60 % of claims, within ±5 pts over 1,000 claims [TEST]
-- [ ] Late small tenant starts quickly behind a huge backlog [TEST]
-- [ ] Work-conserving: a lone tenant may use every worker
-- [ ] No banked credit for idle tenants [TEST]
-- [ ] Fairness state in MongoDB, updated atomically (no per-process memory)
-- [ ] One job = one unit of work
-- [ ] Must be DRR or virtual-time style — weighted random alone is NOT accepted
+- [x] Pick tenant by fairness FIRST, then job by priority + age
+- [x] Weights 1,1,3 → ~20/20/60 % of claims, within ±5 pts over 1,000 claims [TEST]
+- [x] Late small tenant starts quickly behind a huge backlog [TEST]
+- [x] Work-conserving: a lone tenant may use every worker
+- [x] No banked credit for idle tenants [TEST]
+- [x] Fairness state in MongoDB, updated atomically (no per-process memory)
+- [x] One job = one unit of work
+- [x] Must be DRR or virtual-time style — weighted random alone is NOT accepted
 
 ## 5.4 Retries / backoff / DLQ
 - [x] Failure = handler error, timeout, or lease expiry; attempts left → `pending` with new run time
@@ -105,7 +105,7 @@ things the graders will test themselves.
 ## 6 DSA (DSA.md or README section)
 - [x] 6.1 Heap vs index choice; exact order + index key; big-O for add / claim / reclaim (in terms of tenants & waiting jobs); **explain() output pasted**; (if heap: 3-worker consistency story)
 - [ ] 6.2 Topological sort / cycle detection with loop path; O(V+E); cascade dedupe + termination; named child-lookup index
-- [ ] 6.3 Fair queueing: how it picks (worked example 1,1,3), why proportional, no-banked-credit mechanism, atomic shared-state update + concurrent-update behavior, cost per decision vs O(T)
+- [x] 6.3 Fair queueing: how it picks (worked example 1,1,3), why proportional, no-banked-credit mechanism, atomic shared-state update + concurrent-update behavior, cost per decision vs O(T)
 
 ## 7 Docker
 - [ ] One command from a clean clone (e.g. `docker compose up --build`) in README
@@ -121,9 +121,9 @@ things the graders will test themselves.
 
 ## 8 Tests (real Mongo, no mocks for concurrency, no long sleeps, ~20 rounds for races, descriptive names)
 - [ ] Tenant isolation (jobs + DLQ done; schedules later)  - [x] Claiming (50 claimers)  - [x] Lease expiry  - [x] Crash recovery (real kill)
-- [x] Fencing  - [x] Clock skew  - [ ] Fairness (share, late tenant, idle tenant)  - [ ] Priority & delay
+- [x] Fencing  - [x] Clock skew  - [x] Fairness (share, late tenant, idle tenant)  - [x] Priority & delay
 - [x] Retries (growth, jitter range, cap, PermanentError)  - [x] DLQ (history, replay, double replay)
-- [ ] Idempotency (×20)  - [ ] Cron (3 workers, missed ticks)  - [ ] DAG (loop, self-loop, simultaneous parents)
+- [x] Idempotency (×20)  - [ ] Cron (3 workers, missed ticks)  - [ ] DAG (loop, self-loop, simultaneous parents)
 - [ ] Cascade (cancel/hold/continue, diamond)  - [x] Cancel (running, finished → 409)
 - [ ] README: map test file → requirement; list tests that might be flaky
 
