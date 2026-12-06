@@ -292,7 +292,7 @@ The "one job per tick under a race" and "one catch-up after downtime" cases are 
 
 ## 3. Architecture
 
-![System architecture: client, FastAPI, MongoDB, one-time seed and three workers](docs/diagrams/01-system-architecture.png)
+![System architecture: tenant client, FastAPI, shared worker pool and tenant seed, all coordinating through MongoDB](docs/diagrams/01-system-architecture.png)
 
 <details>
 <summary>The same diagram as text (Mermaid)</summary>
@@ -362,7 +362,7 @@ stage and no collection scan ([DSA.md §6.1](DSA.md)).
 
 ### 4.1 Lifecycle
 
-![Job lifecycle: blocked, pending, running, succeeded, dead, canceled](docs/diagrams/02-job-lifecycle.png)
+![Job lifecycle: blocked, pending, running, succeeded, dead; cancellation and DLQ replay](docs/diagrams/02-job-lifecycle.png)
 
 <details>
 <summary>Every transition, including SIGTERM release and cascade cancel (Mermaid)</summary>
@@ -402,7 +402,7 @@ stateDiagram-v2
 
 ### 4.3 Claim (worker): one transaction
 
-![Weighted fair scheduling: one transaction reads state, picks a tenant, claims, charges and commits](docs/diagrams/04-weighted-fair-scheduling.png)
+![Weighted fair scheduling: pick the tenant by weight, then its highest-priority ready job; target shares 20/20/60](docs/diagrams/04-weighted-fair-scheduling.png)
 
 The exact order of operations inside that transaction:
 
@@ -444,7 +444,7 @@ sequenceDiagram
 
 ### 4.5 Finish (worker): fenced writes
 
-![Crash recovery and fencing: worker A's token 1 expires, worker B claims with token 2, A's writes are rejected](docs/diagrams/03-crash-recovery-and-fencing.png)
+![Crash recovery and fencing: worker A pauses and its lease expires, worker B reclaims with token 2, A's late write with token 1 is rejected](docs/diagrams/03-crash-recovery-and-fencing.png)
 
 Every write a worker makes about its job uses the same filter:
 `{_id, fence: <my token>, status: "running", lease_until > $$NOW}`. Each write has one of three outcomes:
