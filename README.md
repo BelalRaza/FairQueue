@@ -14,7 +14,7 @@ leader. Workers never talk to each other.
 | Workflow children run only after all their parents succeed | an atomic unblock per child, plus a cascade cancel that repairs itself after a crash | two parents finishing at the same moment × 20 rounds |
 | One job per cron tick, even with 3 workers | a unique index on (schedule, tick), then compare-and-set | 3 racing schedulers × 20 ticks |
 
-**83 tests, all run inside Docker against MongoDB 7.0.** Design details: [ARCHITECTURE.md](ARCHITECTURE.md).
+**86 tests, all run inside Docker against MongoDB 7.0.** Design details: [ARCHITECTURE.md](ARCHITECTURE.md).
 Algorithms and `explain()` output: [DSA.md](DSA.md). What the AI got wrong and how it was caught:
 [docs/03-decision-log.md](docs/03-decision-log.md).
 
@@ -64,7 +64,7 @@ database, so the demo data is untouched. This takes about 2 minutes.
 docker compose run --rm --build tests
 ```
 
-Expected last line: `83 passed`. To also see the measurements the tests print (`[R9]` fairness shares,
+Expected last line: `86 passed`. To also see the measurements the tests print (`[R9]` fairness shares,
 `[R7]` contention, `[R6]` stall, `[crash]` reclaim time), add `-s`:
 `docker compose run --rm tests pytest -s`.
 
@@ -456,7 +456,7 @@ Every write a worker makes about its job uses the same filter:
 | LOST | the lease expired by DB time, or a newer claim exists | discards the result; another worker owns the job now |
 
 A failure with attempts left goes back to `pending` with `run_at = $$NOW + backoff`, where
-`backoff = min(300 s, 2 s · 2^(N−1)) · random(0.5, 1.0)`. With no attempts left, or on a
+`backoff = min(300 s, 2 s · 2^(N−1)) · random(0.5, 1.0)` (the 0.5 is `BACKOFF_JITTER_MIN`). With no attempts left, or on a
 `PermanentError`, the job becomes `dead` and appears in `GET /dlq`.
 
 ### 4.6 Deliver the outcome to children (the outbox)
@@ -566,7 +566,8 @@ and edit the file, or set the variable on the command line, for example
 | `WORKER_COUNT` | 3 | number of worker containers |
 | `LEASE_SECONDS` | 30 | lease length (DB clock) |
 | `HEARTBEAT_SECONDS` | 10 | lease renewal interval; must be shorter than the lease |
-| `BACKOFF_BASE_SECONDS`, `BACKOFF_CAP_SECONDS` | 2, 300 | retry delay `min(cap, base·2^(N−1))·U(0.5, 1)` |
+| `BACKOFF_BASE_SECONDS`, `BACKOFF_CAP_SECONDS` | 2, 300 | retry delay `min(cap, base·2^(N−1))·U(jitter_min, 1)` |
+| `BACKOFF_JITTER_MIN` | 0.5 | lowest fraction jitter can produce: 0.5 gives 50–100 % of the delay; 1.0 turns jitter off |
 | `IDLE_POLL_MIN_SECONDS`, `IDLE_POLL_MAX_SECONDS` | 0.2, 1.0 | random idle pause, so idle workers don't hammer the DB |
 | `MAINTENANCE_INTERVAL_SECONDS`, `CRON_INTERVAL_SECONDS` | 1, 1 | intervals of the background loops in every worker |
 | `SHUTDOWN_GRACE_SECONDS` | 25 | how long a running job gets to finish on SIGTERM (Compose waits 40 s) |
@@ -590,10 +591,10 @@ long fixed sleeps, and race tests run 20 rounds. Test names follow `test_<area>_
 |---|---|---|
 | `test_phase0_foundation.py` | 7 | DB clock, indexes, idempotent seed, health, error envelope, MongoDB behaviour spikes (pipeline update with sort; a `$$NOW` filter rejects an expired lease) |
 | `test_phase1_walking_skeleton.py` | 21 | end-to-end run, 401, identical 404s for isolation, 422 validation (10 bad bodies), delay on the DB clock, claim and fairness charge in one transaction, handler not started on an expired lease, retries, `PermanentError`, `explain()` index use, 503 on a DB outage |
-| `test_phase2_leases_and_failures.py` | 22 | **50 concurrent claimers × 20 rounds**, the lease gap, reclaim after expiry and not before, **zombie fencing**, clock skew of ±60 s, no wall-clock calls in app code, backoff growth, jitter and cap, timeout, DLQ history and its 10-error cap, double replay, cancel (running, finished, pending, on a dead worker, just after the claim), poison job, SIGTERM release and drain, heartbeat renewal |
+| `test_phase2_leases_and_failures.py` | 23 | **50 concurrent claimers × 20 rounds**, the lease gap, reclaim after expiry and not before, **zombie fencing**, clock skew of ±60 s, no wall-clock calls in app code, backoff growth, jitter and cap, configurable jitter range, timeout, DLQ history and its 10-error cap, double replay, cancel (running, finished, pending, on a dead worker, just after the claim), poison job, SIGTERM release and drain, heartbeat renewal |
 | `test_phase2_crash.py` | 1 | **a real subprocess is SIGKILLed mid-job**, and another process finishes the job with the correct attempt count |
 | `test_phase3_fairness.py` | 6 | **1,000 claims at 1:1:3 with 3 claimers**, a late tenant served quickly, no banked credit for an idle tenant, priority then age, explicit `run_at`, **R6: a SIGKILL between the fairness write and the commit rolls both back** |
-| `test_phase4_dag.py` | 16 | unblock, unknown or foreign parent, parent already finished, **two parents finishing together × 20**, diamond cascade, hold, continue, API crash after a child insert, crash mid-cascade, replay delivers first, stale deliverer, cycle path, self-dependency, all-or-nothing workflow, the 500-job cap |
+| `test_phase4_dag.py` | 18 | unblock, unknown or foreign parent, parent already finished, **two parents finishing together × 20**, diamond cascade, hold, continue, continue still waits for the other parents, an unblocked child keeps its own `run_at`, API crash after a child insert, crash mid-cascade, replay delivers first, stale deliverer, cycle path, self-dependency, all-or-nothing workflow, the 500-job cap |
 | `test_phase5_api.py` | 6 | **the same Idempotency-Key sent 20 times concurrently → one job**, key reuse with another body → 409, cursor pagination, stats, isolation of every endpoint, 401 everywhere |
 | `test_phase5_cron.py` | 4 | **3 racing schedulers, one job per tick × 20**, one catch-up after 30 missed minutes, disabled schedule, schedule validation and isolation |
 

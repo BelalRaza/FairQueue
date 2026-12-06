@@ -93,7 +93,8 @@ def failure_fields(
     errors = {"$slice": [{"$concatArrays": [{"$ifNull": ["$errors", []]}, [error]]}, -MAX_ERRORS_KEPT]}
     retry = not permanent and attempt < int(job["max_attempts"])
     if retry:
-        delay_ms = int(1000 * backoff_seconds(attempt, settings.backoff_base_seconds, settings.backoff_cap_seconds, rng))
+        delay_ms = int(1000 * backoff_seconds(attempt, settings.backoff_base_seconds, settings.backoff_cap_seconds, rng,
+                                              jitter_min=settings.backoff_jitter_min))
         fields: dict[str, Any] = {"status": "pending", "run_at": {"$add": ["$$NOW", delay_ms]}, "lease_until": None}
     else:
         delay_ms = 0

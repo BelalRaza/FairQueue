@@ -19,9 +19,11 @@ class Settings(BaseSettings):
     lease_seconds: float = Field(30.0, gt=0)
     heartbeat_seconds: float = Field(10.0, gt=0)
 
-    # Retries: delay = min(cap, base * 2^(N-1)) * U(0.5, 1.0)
+    # Retries: delay = min(cap, base * 2^(N-1)) * U(jitter_min, 1.0)
     backoff_base_seconds: float = Field(2.0, gt=0)
     backoff_cap_seconds: float = Field(300.0, gt=0)
+    # Lowest fraction of the delay that jitter can produce. 0.5 = 50%-100% (default); 1.0 = no jitter.
+    backoff_jitter_min: float = Field(0.5, ge=0, le=1)
 
     # Worker loop pacing
     idle_poll_min_seconds: float = Field(0.2, ge=0)

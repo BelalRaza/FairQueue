@@ -191,6 +191,16 @@ def test_retries__backoff_growth_jitter_range_cap() -> None:
     assert backoff_seconds(1000, base, cap, rng) <= cap  # no overflow for huge attempt numbers
 
 
+def test_retries__jitter_range_is_configurable() -> None:
+    rng = random.Random(7)
+    samples = [backoff_seconds(3, 2.0, 300.0, rng, jitter_min=0.8) for _ in range(2000)]  # ceiling 8 s
+    assert all(6.4 <= s <= 8.0 for s in samples) and min(samples) < 6.5
+    assert backoff_seconds(3, 2.0, 300.0, rng, jitter_min=1.0) == 8.0  # 1.0 turns jitter off
+    assert Settings(backoff_jitter_min=0.8).backoff_jitter_min == 0.8  # read from BACKOFF_JITTER_MIN
+    with pytest.raises(ValueError):
+        Settings(backoff_jitter_min=1.5)
+
+
 async def test_retries__timeout_counts_as_failed_attempt(seeded_db: AsyncDatabase, fast_settings: Settings) -> None:
     job_id = await insert_job(seeded_db, "alpha", type_="sleep", payload={"seconds": 30}, timeout_seconds=1)
     loop = asyncio.get_running_loop()

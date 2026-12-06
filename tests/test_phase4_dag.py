@@ -13,7 +13,7 @@ from app.core.claim import claim_next
 from app.core.dag import find_cycle
 from app.core.fencing import complete, fail
 from app.core.propagation import deliver, deliver_if_pending, repair
-from app.db import JOBS
+from app.db import JOBS, db_now
 from tests.helpers import auth
 
 
@@ -129,6 +129,32 @@ async def test_cascade__continue_runs_child_after_parent_failure(
     k = await post(api, keys["alpha"], depends_on=[a["id"]], on_parent_failure="continue")
     await finish(seeded_db, fast_settings, a["id"], ok=False)
     assert (await get(seeded_db, k["id"]))["status"] == "pending"
+
+
+async def test_cascade__continue_still_waits_for_the_other_parents(
+    api: httpx.AsyncClient, keys: dict[str, str], seeded_db: AsyncDatabase, fast_settings: Settings
+) -> None:
+    a = await post(api, keys["alpha"], type="fail")
+    b = await post(api, keys["alpha"])
+    k = await post(api, keys["alpha"], depends_on=[a["id"], b["id"]], on_parent_failure="continue")
+    await finish(seeded_db, fast_settings, a["id"], ok=False)
+    doc = await get(seeded_db, k["id"])
+    assert (doc["status"], doc["waiting_on"]) == ("blocked", [ObjectId(b["id"])])  # a resolved, b still open
+    await finish(seeded_db, fast_settings, b["id"])
+    doc = await get(seeded_db, k["id"])
+    assert (doc["status"], doc["waiting_on"]) == ("pending", [])
+
+
+async def test_dag__unblocked_child_keeps_its_own_run_at(
+    api: httpx.AsyncClient, keys: dict[str, str], seeded_db: AsyncDatabase, fast_settings: Settings
+) -> None:
+    p = await post(api, keys["alpha"])
+    c = await post(api, keys["alpha"], depends_on=[p["id"]], delay_seconds=3600)
+    await finish(seeded_db, fast_settings, p["id"])
+    doc = await get(seeded_db, c["id"])
+    assert doc["status"] == "pending" and doc["run_at"] > await db_now(seeded_db)
+    assert await claim_next(seeded_db, fast_settings, "w") is None  # unblocked, but not due: never runs early
+    assert (await get(seeded_db, c["id"]))["status"] == "pending"
 
 
 async def test_dag__api_crash_after_child_insert_repaired_by_maintenance(

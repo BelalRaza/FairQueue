@@ -18,7 +18,7 @@ from app.core.jobs import job_out, new_job_doc, parse_object_id
 from app.core.propagation import TERMINAL, deliver_if_pending, reconcile_child
 from app.db import JOBS, db_now
 from app.errors import AppError
-from app.models import JobCreate, JobOut, JobPage, JobStatus
+from app.models import JobCreate, JobOut, JobPage, JobStatus, StatsOut, StatusCounts
 
 router = APIRouter(tags=["jobs"])
 
@@ -104,15 +104,15 @@ async def list_jobs(
                    next_cursor=str(page[-1]["_id"]) if len(docs) > limit else None)
 
 
-@router.get("/stats")
-async def stats(tenant: TenantDep, db: DbDep) -> dict[str, Any]:
+@router.get("/stats", response_model=StatsOut)
+async def stats(tenant: TenantDep, db: DbDep) -> StatsOut:
     """Job counts by status for the caller's tenant."""
     counts = {s: 0 for s in ("blocked", "pending", "running", "succeeded", "dead", "canceled")}
     async for row in await db[JOBS].aggregate([
         {"$match": {"tenant_id": tenant.id}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}},
     ]):
         counts[row["_id"]] = row["n"]
-    return {"tenant_id": tenant.id, "counts": counts, "total": sum(counts.values())}
+    return StatsOut(tenant_id=tenant.id, counts=StatusCounts(**counts), total=sum(counts.values()))
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)

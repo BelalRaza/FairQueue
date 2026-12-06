@@ -86,7 +86,7 @@ things the graders will test themselves.
 
 ## 5.4 Retries / backoff / DLQ
 - [x] Failure = handler error, timeout, or lease expiry; attempts left → `pending` with new run time
-- [x] Delay before attempt N+1 = `min(cap, base × 2^(N-1))` × jitter in [0.5, 1.0]; base 2 s, cap 300 s; all three are settings [TEST]
+- [x] Delay before attempt N+1 = `min(cap, base × 2^(N-1))` × jitter in [`BACKOFF_JITTER_MIN`, 1.0] (default 0.5); base 2 s, cap 300 s; all three are settings [TEST] (jitter became a setting in the final audit, see decision log #23)
 - [x] `PermanentError` → DLQ immediately [TEST]
 - [x] `timeout_seconds` (default 300): worker stops renewing, run counts as failed
 - [x] Attempts exhausted → `dead`; keep last 10 errors (time, worker id, attempt, message)

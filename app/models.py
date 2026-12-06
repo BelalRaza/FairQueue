@@ -112,6 +112,23 @@ class JobOut(BaseModel):
     finished_at: datetime | None = None
 
 
+class StatusCounts(BaseModel):
+    """How many of the tenant's jobs are in each status (0 when none)."""
+
+    blocked: int = 0
+    pending: int = 0
+    running: int = 0
+    succeeded: int = 0
+    dead: int = 0
+    canceled: int = 0
+
+
+class StatsOut(BaseModel):
+    tenant_id: str
+    counts: StatusCounts
+    total: int
+
+
 class JobPage(BaseModel):
     """One page of a list. Pass `next_cursor` back as `?cursor=` for the next page; null means the end."""
 
