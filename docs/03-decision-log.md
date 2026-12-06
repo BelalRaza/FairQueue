@@ -20,14 +20,14 @@ Add it **when it happens**; it's hard to reconstruct afterwards.
 
 ## Unverified AI claims (each must be confirmed or corrected before we rely on it)
 From `02-architecture.md` §12. Move each one into the table above once checked.
-- [ ] R1: the healthcheck-based replica-set self-init works on a fresh volume and after a restart (Phase 0)
+- [x] R1 ✅ (Phase 0) Fresh volume: `rs0` initiated itself and became PRIMARY during `up`. `docker compose restart mongo`: PRIMARY again in about 8 s, and the API's `/health` returned 200 again without restarting the API.
 - [ ] R2: the claim query uses index #1 with no in-memory SORT (`explain()`); `$$NOW` vs literal DB time (Phase 1)
-- [ ] R3: PyMongo async `find_one_and_update` supports pipeline update + sort (Phase 0)
-- [ ] R4: a clean clone boots without `.env` (Phase 0)
-- [ ] R5: `croniter` is still maintained (Phase 0)
-- [ ] R6: kill a worker after it writes `scheduler_state` but before commit; claim and charge both roll back; time until another claim succeeds (Phase 3)
+- [x] R3 ✅ (Phase 0) `test_spike_r3__find_one_and_update_accepts_pipeline_update_and_sort` passes (PyMongo async, MongoDB 7.0, Python 3.12).
+- [x] R4 ✅ (Phase 0) With no `.env` present, `docker compose config` resolves every default (`replicas: 3`) and the stack boots. (The full fresh-*clone* check is in Phase 6.)
+- [x] R5 ✅ (Phase 0) croniter 7.0.0 was released 2026-11-09 and is now maintained under github.com/pallets-eco/croniter (checked via the PyPI JSON API). We keep croniter.
+- [ ] R6 (partly ✅ in Phase 0: `transactionLifetimeLimitSeconds=10` is accepted as a startup parameter, confirmed with `getParameter`). The kill-before-commit experiment is still Phase 3.
 - [ ] R7: 50 concurrent claimers, no duplicate claims, no missing jobs; time and conflict count (Phase 2)
-- [ ] R8: `$expr` + `$$NOW` in `update_one` / `find_one_and_update` filters (Phase 1)
+- [x] R8 ✅ (Phase 0, earlier than planned) `test_spike_r8__expr_now_filter_rejects_write_on_expired_lease`: expired lease → 0 matched, live lease → 1, stale token → 0.
 - [ ] R9: 1,000 claims, 3 concurrent claimers, weights 1:1:3, each share within ±5 points (Phase 3)
 - [ ] Retryable writes really return the original `findAndModify` result after a lost reply (driver docs)
 - [ ] Motor is deprecated in favour of PyMongo async (check the PyPI / MongoDB docs page, cite it in the README)

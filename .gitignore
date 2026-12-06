@@ -1,1 +1,12 @@
 CLAUDE.md
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.mypy_cache/
+
+# Local config and OS noise (never commit real secrets)
+.env
+.DS_Store

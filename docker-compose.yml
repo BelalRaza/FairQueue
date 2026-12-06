@@ -1,0 +1,119 @@
+# One command:  docker compose up --build
+# Every setting has a default here, so a clean clone works WITHOUT a .env file.
+# To override values: cp .env.example .env  (Compose reads .env automatically if present).
+name: scheduler
+
+x-app-env: &app-env
+  MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/?replicaSet=rs0}
+  MONGO_DB: ${MONGO_DB:-scheduler}
+  LEASE_SECONDS: ${LEASE_SECONDS:-30}
+  HEARTBEAT_SECONDS: ${HEARTBEAT_SECONDS:-10}
+  BACKOFF_BASE_SECONDS: ${BACKOFF_BASE_SECONDS:-2}
+  BACKOFF_CAP_SECONDS: ${BACKOFF_CAP_SECONDS:-300}
+  IDLE_POLL_MIN_SECONDS: ${IDLE_POLL_MIN_SECONDS:-0.2}
+  IDLE_POLL_MAX_SECONDS: ${IDLE_POLL_MAX_SECONDS:-1.0}
+  MAINTENANCE_INTERVAL_SECONDS: ${MAINTENANCE_INTERVAL_SECONDS:-1}
+  CRON_INTERVAL_SECONDS: ${CRON_INTERVAL_SECONDS:-1}
+  SHUTDOWN_GRACE_SECONDS: ${SHUTDOWN_GRACE_SECONDS:-25}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  # Demo-tenant keys are non-secret fixtures for local use (listed in README).
+  DEMO_KEY_ALPHA: ${DEMO_KEY_ALPHA:-dk_alpha_7f3a9c2e51b84d60}
+  DEMO_KEY_BETA: ${DEMO_KEY_BETA:-dk_beta_2c81e4f90a6d3b17}
+  DEMO_KEY_GAMMA: ${DEMO_KEY_GAMMA:-dk_gamma_94b0d6a3e7c25f18}
+
+x-app: &app
+  build:
+    context: .
+  image: scheduler-app:latest
+  environment: *app-env
+
+services:
+  mongo:
+    image: mongo:7.0
+    # Single-node replica set: needed for transactions (workflows, claim + fairness) and retryable writes.
+    command:
+      - mongod
+      - --replSet
+      - rs0
+      - --bind_ip_all
+      - --setParameter
+      - transactionLifetimeLimitSeconds=${TXN_LIFETIME_LIMIT_SECONDS:-10}
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initiates the replica set on first boot (no-op afterwards); healthy only once this node is primary.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status() } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) }; quit(db.hello().isWritablePrimary ? 0 : 1)"
+      interval: 3s
+      timeout: 10s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  seed:
+    <<: *app
+    command: ["python", "-m", "app.seed"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *app
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    deploy:
+      replicas: ${WORKER_COUNT:-3}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  tests:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"
+    image: scheduler-tests:latest
+    profiles: ["test"]
+    command: ["pytest"]
+    environment:
+      <<: *app-env
+      MONGO_DB: scheduler_test
+    volumes:
+      - ./app:/app/app:ro
+      - ./tests:/app/tests:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+volumes:
+  mongo-data:

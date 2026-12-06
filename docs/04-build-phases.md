@@ -34,13 +34,13 @@ minimum deliverable.
 - `GET /health`, the error-envelope skeleton, and a worker stub that logs its id and idles.
 
 **Gate**
-- [ ] `docker compose down -v && docker compose up --build -d` with **no `.env`** → all services healthy (R1 fresh volume, R4)
-- [ ] `docker compose restart mongo` → replica set healthy again (R1 restart)
-- [ ] `curl localhost:8000/health` → 200, DB up
-- [ ] Seed runs twice → still exactly 3 tenants
-- [ ] `docker compose ps` → 3 worker containers
-- [ ] Spike: async `find_one_and_update` with pipeline update + sort works (R3); cron library status checked (R5)
-- [ ] The GitHub remote exists. **The user creates it or approves creating it.**
+- [x] `docker compose down -v && docker compose up --build -d` with **no `.env`** → all services healthy (R1 fresh volume, R4)
+- [x] `docker compose restart mongo` → replica set healthy again (R1 restart)
+- [x] `curl localhost:8000/health` → 200, DB up
+- [x] Seed runs twice → still exactly 3 tenants
+- [x] `docker compose ps` → 3 worker containers
+- [x] Spike: async `find_one_and_update` with pipeline update + sort works (R3); cron library status checked (R5)
+- [x] The GitHub remote exists. **The user creates it or approves creating it.**
 
 ## Phase 1: Walking skeleton, one echo job end to end (30 min) ← MINIMUM DELIVERABLE
 **Build**

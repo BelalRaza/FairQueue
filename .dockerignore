@@ -1,0 +1,11 @@
+.git
+.gitignore
+.env
+.DS_Store
+docs/
+CLAUDE.md
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.venv
+.mypy_cache

@@ -8,17 +8,17 @@ things the graders will test themselves.
 - [ ] Python 3.11+, FastAPI, Pydantic models for every request/response body, type hints everywhere
 - [ ] MongoDB is the ONLY shared state. No Redis / RabbitMQ / Kafka / Celery / job-queue libraries
 - [ ] Driver choice (async/sync) explained in README
-- [ ] pytest for tests
+- [x] pytest for tests
 - [ ] Out of scope: signup, passwords, login, frontend
 - [ ] Every judgment call written under "Assumptions" in README
 - [ ] 3-hour limit: submit honest-incomplete rather than claimed-complete
 
 ## Tenants (4.1)
 - [ ] `X-API-Key` header on every request; missing/wrong → **401** [TEST]
-- [ ] ≥3 seeded tenants with different weights (1, 1, 3); keys listed in README
+- [x] ≥3 seeded tenants with different weights (1, 1, 3); keys listed in README
 - [ ] Tenant sees/changes only its own jobs, schedules, DLQ entries
 - [ ] Another tenant's job id → **404**, identical to a non-existent id [TEST]
-- [ ] API keys stored hashed
+- [x] API keys stored hashed
 
 ## Jobs (4.2)
 - [ ] Fields: id, tenant, type, payload (JSON ≤ 64 KB), priority, status, run time, attempts, max attempts, result/error, created/updated
@@ -109,14 +109,14 @@ things the graders will test themselves.
 
 ## 7 Docker
 - [ ] One command from a clean clone (e.g. `docker compose up --build`) in README
-- [ ] Starts: MongoDB (self-initialized single-node replica set if transactions), API :8000 with healthcheck, 3 worker containers with own ids, one-shot idempotent seed
+- [x] Starts: MongoDB (self-initialized single-node replica set if transactions), API :8000 with healthcheck, 3 worker containers with own ids, one-shot idempotent seed
 - [ ] API + workers wait for healthy Mongo AND survive brief Mongo outages
-- [ ] No secrets in images/committed files; `.env.example` + copy instructions
-- [ ] Non-root user, small base image, `.dockerignore`
-- [ ] Named volume for Mongo data
-- [ ] Lease, heartbeat, backoff, worker count from env vars
-- [ ] One documented command to run tests in Docker
-- [ ] Documented way to SIGKILL one worker
+- [x] No secrets in images/committed files; `.env.example` + copy instructions
+- [x] Non-root user, small base image, `.dockerignore`
+- [x] Named volume for Mongo data
+- [x] Lease, heartbeat, backoff, worker count from env vars
+- [x] One documented command to run tests in Docker
+- [x] Documented way to SIGKILL one worker
 - [ ] Grader flow works: clean clone → one command → healthy → demo key → job succeeds
 
 ## 8 Tests (real Mongo, no mocks for concurrency, no long sleeps, ~20 rounds for races, descriptive names)
