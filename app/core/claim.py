@@ -145,6 +145,9 @@ async def _claim_once(db: AsyncDatabase, settings: Settings, worker_id: str, now
                     upsert=True,
                     session=session,
                 )
+                if settings.test_pause_before_commit_seconds:
+                    log.warning("event=paused_before_commit job=%s tenant=%s", job["_id"], tenant_id)
+                    await asyncio.sleep(settings.test_pause_before_commit_seconds)
                 await _commit(session)
                 return Claim(job=job, token=int(job["fence"]), tenant_id=tenant_id)
             await session.abort_transaction()

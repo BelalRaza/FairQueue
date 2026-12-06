@@ -2,7 +2,12 @@
 
 from typing import Any
 
-from fastapi import APIRouter
+import hashlib
+import json
+from typing import Annotated
+
+from fastapi import APIRouter, Header, Query
+from pymongo.errors import DuplicateKeyError
 from fastapi.responses import JSONResponse
 from pymongo import ReturnDocument
 from pymongo.asynchronous.database import AsyncDatabase
@@ -13,7 +18,7 @@ from app.core.jobs import job_out, new_job_doc, parse_object_id
 from app.core.propagation import TERMINAL, deliver_if_pending
 from app.db import JOBS, db_now
 from app.errors import AppError
-from app.models import JobCreate, JobOut
+from app.models import JobCreate, JobOut, JobPage, JobStatus
 
 router = APIRouter(tags=["jobs"])
 
@@ -25,12 +30,68 @@ def _not_found() -> AppError:
     return AppError(404, "not_found", "Job not found")
 
 
-@router.post("/jobs", status_code=201, response_model=JobOut)
-async def create_job(body: JobCreate, tenant: TenantDep, db: DbDep, settings: SettingsDep) -> JobOut:
+@router.post("/jobs", status_code=201, response_model=JobOut, responses={200: {"model": JobOut, "description": "Same Idempotency-Key and body: the original job"}, 409: {"description": "Idempotency-Key reused with a different body"}})
+async def create_job(
+    body: JobCreate, tenant: TenantDep, db: DbDep, settings: SettingsDep,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=200)] = None,
+) -> Any:
     now = await db_now(db)  # run_at / delay_seconds are measured on the DB clock
     doc = new_job_doc(tenant.id, body, now, settings)
+    if idempotency_key is not None:
+        # Exactly once by the unique index (tenant_id, idempotency_key), never check-then-insert.
+        doc["idempotency_key"] = idempotency_key
+        doc["request_fingerprint"] = hashlib.sha256(
+            json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+        try:
+            await db[JOBS].insert_one(doc)
+        except DuplicateKeyError:
+            existing = await db[JOBS].find_one({"tenant_id": tenant.id, "idempotency_key": idempotency_key})
+            if existing is None:  # pragma: no cover - the winner's insert is committed before the error
+                raise
+            if existing.get("request_fingerprint") != doc["request_fingerprint"]:
+                raise AppError(409, "conflict", "Idempotency-Key was already used with a different request body")
+            out = job_out(existing, await _children(db, tenant.id, existing["_id"]))
+            return JSONResponse(status_code=200, content=out.model_dump(mode="json"))
+        return job_out(doc, children=[])
     await db[JOBS].insert_one(doc)
     return job_out(doc, children=[])
+
+
+@router.get("/jobs", response_model=JobPage)
+async def list_jobs(
+    tenant: TenantDep, db: DbDep,
+    status: JobStatus | None = None,
+    type: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query(description="next_cursor from the previous page")] = None,
+) -> JobPage:
+    """Newest first, keyset pagination on _id (stable under inserts; no skip/offset)."""
+    query: dict[str, Any] = {"tenant_id": tenant.id}
+    if status is not None:
+        query["status"] = status
+    if type is not None:
+        query["type"] = type
+    if cursor is not None:
+        after = parse_object_id(cursor)
+        if after is None:
+            raise AppError(422, "validation_error", "Invalid cursor",
+                           [{"loc": ["query", "cursor"], "msg": "not a cursor", "type": "value_error"}])
+        query["_id"] = {"$lt": after}
+    docs = await db[JOBS].find(query).sort("_id", -1).limit(limit + 1).to_list(None)
+    page = docs[:limit]
+    return JobPage(items=[job_out(d, []) for d in page],
+                   next_cursor=str(page[-1]["_id"]) if len(docs) > limit else None)
+
+
+@router.get("/stats")
+async def stats(tenant: TenantDep, db: DbDep) -> dict[str, Any]:
+    """Job counts by status for the caller's tenant."""
+    counts = {s: 0 for s in ("blocked", "pending", "running", "succeeded", "dead", "canceled")}
+    async for row in await db[JOBS].aggregate([
+        {"$match": {"tenant_id": tenant.id}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}},
+    ]):
+        counts[row["_id"]] = row["n"]
+    return {"tenant_id": tenant.id, "counts": counts, "total": sum(counts.values())}
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)

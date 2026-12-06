@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     default_max_attempts: int = Field(3, ge=1, le=10)
 
     worker_id: str | None = None
+    # Test-only hook for the R6 experiment: pause after the scheduler_state write, before commit.
+    test_pause_before_commit_seconds: float = Field(0.0, ge=0)
     log_level: str = "INFO"
 
     # Demo tenants (non-secret fixtures; see README)
