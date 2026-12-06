@@ -140,7 +140,7 @@ minimum deliverable.
 - [ ] Decision notes (from `03-decision-log.md`); Known limitations
 - [ ] Demo screenshots for the 6 scenarios: normal run, killed worker, zombie rejected, fair sharing, retry → DLQ → replay, workflow with a failed parent
 - [ ] AI history export, secrets removed
-- [x] **Fresh-clone check** (fresh copy of exactly the files git would commit, no `.env`, new volume, project `freshcheck`: healthy in 19 s, echo succeeded; repeat from a real clone after the final push): clone into a temp dir → one command → echo job succeeds
+- [x] **Fresh-clone check** (fresh copy of exactly the files git would commit, no `.env`, new volume, project `freshcheck`: healthy in 19 s, echo succeeded; repeated from a real clone after the final push, see decision log #24): clone into a temp dir → one command → echo job succeeds
 - [ ] Final commit and push
 
 ## If behind schedule: what to drop first

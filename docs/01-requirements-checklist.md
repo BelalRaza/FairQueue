@@ -108,7 +108,7 @@ things the graders will test themselves.
 - [x] 6.3 Fair queueing: how it picks (worked example 1,1,3), why proportional, no-banked-credit mechanism, atomic shared-state update + concurrent-update behavior, cost per decision vs O(T)
 
 ## 7 Docker
-- [ ] One command from a clean clone (e.g. `docker compose up --build`) in README
+- [x] One command from a clean clone (e.g. `docker compose up --build`) in README (README §1)
 - [x] Starts: MongoDB (self-initialized single-node replica set if transactions), API :8000 with healthcheck, 3 worker containers with own ids, one-shot idempotent seed
 - [x] API + workers wait for healthy Mongo AND survive brief Mongo outages
 - [x] No secrets in images/committed files; `.env.example` + copy instructions
@@ -117,7 +117,7 @@ things the graders will test themselves.
 - [x] Lease, heartbeat, backoff, worker count from env vars
 - [x] One documented command to run tests in Docker
 - [x] Documented way to SIGKILL one worker
-- [x] Grader flow works: clean clone → one command → healthy → demo key → job succeeds
+- [x] Grader flow works: clean clone → one command → healthy → demo key → job succeeds (real `git clone` of `1322fd3`, see decision log #24)
 
 ## 8 Tests (real Mongo, no mocks for concurrency, no long sleeps, ~20 rounds for races, descriptive names)
 - [x] Tenant isolation  - [x] Claiming (50 claimers)  - [x] Lease expiry  - [x] Crash recovery (real kill)
