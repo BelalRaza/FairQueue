@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pymongo.errors import ConnectionFailure
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 log = logging.getLogger(__name__)
@@ -49,6 +50,17 @@ def install_error_handlers(app: FastAPI) -> None:
             status_code=exc.status_code,
             content=error_body(code, str(exc.detail)),
             headers=getattr(exc, "headers", None),
+        )
+
+    @app.exception_handler(ConnectionFailure)
+    async def _db_unavailable(_: Request, exc: ConnectionFailure) -> JSONResponse:
+        # A DB outage is temporary: say so with 503 + Retry-After, not a generic 500.
+        # ConnectionFailure covers ServerSelectionTimeoutError, AutoReconnect and NetworkTimeout.
+        log.warning("db unavailable: %s", type(exc).__name__)
+        return JSONResponse(
+            status_code=503,
+            content=error_body("db_unavailable", "Database is not reachable", {"reason": type(exc).__name__}),
+            headers={"Retry-After": "2"},
         )
 
     @app.exception_handler(Exception)

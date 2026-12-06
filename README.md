@@ -1,7 +1,9 @@
 # FairQueue: a distributed job scheduler (FastAPI + MongoDB)
 
-> **Status: Phase 0 (foundation).** The stack, seed and health check work. Job features arrive in
-> later phases; see *Known limitations* at the end (kept honest as we go).
+> **Status: Phase 1 (walking skeleton).** You can submit a job with a demo key, a worker claims it
+> fairly (one transaction), runs it and saves the result; `GET /jobs/{id}` reads it back. Leases
+> expiring, cancel, DLQ endpoints, workflows and cron arrive in later phases; see *Known
+> limitations* at the end (kept honest as we go).
 
 ## Run it (one command)
 
@@ -29,6 +31,39 @@ curl -s localhost:8000/health
 These are **demo fixtures, not secrets**. They are stored in MongoDB as SHA-256 hashes, never in
 plain text.
 
+## Try it: one job end to end
+
+```bash
+curl -s -X POST localhost:8000/jobs -H 'X-API-Key: dk_alpha_7f3a9c2e51b84d60' \
+  -H 'Content-Type: application/json' -d '{"type":"echo","payload":{"hello":"world"}}'
+```
+
+Copy the `id` from the reply, then:
+
+```bash
+curl -s localhost:8000/jobs/<id> -H 'X-API-Key: dk_alpha_7f3a9c2e51b84d60'
+```
+
+`status` becomes `succeeded` and `result` equals the payload, usually within a second.
+
+Built-in job types: `echo` (returns the payload), `sleep` (`{"seconds": n}`), `fail` (always
+fails; `{"permanent": true}` sends it straight to the dead-letter state), `flaky`
+(`{"failure_rate": 0.5}`).
+
+**Delivery guarantee for handler authors:** a handler runs *at least once* and *at most one result
+is saved*. A worker that loses its lease (crash, freeze, network cut) may have started your
+handler, and another worker will run it again. Make handlers idempotent.
+
+## Errors
+
+Every error uses one shape: `{"error": {"code", "message", "details"}}`.
+- 401 `unauthorized`: missing or wrong `X-API-Key`.
+- 404 `not_found`: unknown id, invalid id, or another tenant's job (the three look identical).
+- 422 `validation_error`: bad body; `details` lists each field problem.
+- 503 `db_unavailable` with `Retry-After: 2`: MongoDB is unreachable. If the server was never
+  reached (`details.reason` = `ServerSelectionTimeoutError`) nothing was created. If the connection
+  dropped mid-request, the job may exist; until `Idempotency-Key` lands, check before retrying.
+
 ## Tests (real MongoDB, inside Docker)
 
 ```bash
@@ -44,4 +79,9 @@ docker kill -s SIGKILL scheduler-worker-2
 ```
 
 ## Known limitations
-- Phase 0 only: no job endpoints yet.
+- Phase 1: only `POST /jobs` and `GET /jobs/{id}` exist. No list, cancel, DLQ, schedules,
+  workflows or stats endpoints yet.
+- An expired lease is not recovered yet (Phase 2): if a worker dies mid-job, that job stays
+  `running`.
+- No `Idempotency-Key` yet (Phase 3/4): retrying a `POST /jobs` after a 503 or a timeout may create
+  a second job.

@@ -170,6 +170,11 @@ enabled, next_run_at (DB time), created_at
 
   If (b) is a few ms stale, it only makes us *more conservative*: we never claim early and never
   expire a lease early.
+
+  **Result (Phase 1, `docs/explain-claim.json`):** on MongoDB 7.0.48 both give the same plan
+  (IXSCAN `claim_pending`, no SORT, 1 key / 1 doc of 200,000). We keep **(b)** because its
+  bounds are type-bracketed and don't rely on the optimizer rewriting `$expr`; it costs one
+  `hello` round trip per claim attempt. Decision log #7.
 - **Python wall clock** (`datetime.now()`, `time.time()`) is **never** used for lease, run-time
   or cron decisions. Workers use `time.monotonic()` for exactly one thing: "has this handler
   passed `timeout_seconds`".
@@ -604,6 +609,18 @@ N = all jobs, P = pending jobs of the chosen tenant, R = running jobs, T = tenan
     reclaimed the job yet. The run's result is discarded and the job is retried.
 17. Replay first finishes any pending propagation of the failure, so children always see the
     failure before the parent is retried.
+18. Priority defaults to 5 when omitted. `max_attempts` defaults to 3 and `timeout_seconds` to 300
+    (both from env), with ranges 1–10 and 1–86,400.
+19. `payload` must be a JSON object (not a list or scalar), at most 64 KB as compact JSON. Keys
+    may not start with `$` or contain `.`, because MongoDB would misread them. Otherwise → 422.
+20. An unknown job `type` is rejected at submit time with 422, not accepted and sent to the DLQ
+    later.
+21. A `run_at` without a timezone is read as UTC. A `run_at` in the past means "ready now".
+    Sending both `run_at` and `delay_seconds` → 422. With neither, the job is ready at insert time
+    (DB clock).
+22. When MongoDB is unreachable, every endpoint answers 503 `db_unavailable` with
+    `Retry-After: 2` (not 500). Whether the job was created is only certain when
+    `details.reason` is `ServerSelectionTimeoutError`.
 
 ---
 
@@ -636,7 +653,7 @@ ARCHITECTURE.md · DSA.md · README.md · docker-compose.yml · Dockerfile · .e
 | # | Check | If it fails |
 |---|---|---|
 | R1 | The replica set initializes itself through the healthcheck on a fresh volume **and** after a restart | Switch to a one-shot `mongo-init` service |
-| R2 | `explain()` on the claim: IXSCAN on index #1, **no SORT stage**, no COLLSCAN; compare `$$NOW`-in-`$expr` against a literal DB time | Use the literal `db_now()` (option b) |
+| R2 | `explain()` on the claim: IXSCAN on index #1, **no SORT stage**, no COLLSCAN; compare `$$NOW`-in-`$expr` against a literal DB time | Use the literal `db_now()` (option b). ✅ Phase 1: both options use the index; kept (b), decision log #7 |
 | R3 | PyMongo async `find_one_and_update` accepts pipeline update + sort | Use the `find_and_modify` command directly |
 | R4 | A clean clone boots with no `.env` (optional env_file + defaults) | Drop `env_file` and rely only on `${VAR:-default}` |
 | R5 | Maintenance status of `croniter` | Use `cronsim` |

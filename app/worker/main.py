@@ -1,7 +1,8 @@
 """Worker process: a separate OS process that shares nothing with other workers except MongoDB.
 
-Phase 0: connects, logs its id, idles with jitter, and exits cleanly on SIGTERM.
-Phase 1 adds the claim -> run -> fenced finish loop.
+Loop: claim (fair, transactional) -> confirm the lease with a fenced heartbeat -> run the handler
+while heartbeating -> record the outcome with a fenced write. Any fenced write that matches
+nothing means we lost the lease: stop and discard the result.
 """
 
 import asyncio
@@ -10,13 +11,17 @@ import random
 import signal
 import socket
 import uuid
+from typing import Any
 
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import PyMongoError
 
 from app.config import Settings, get_settings
+from app.core.claim import Claim, ClaimUncertain, claim_next
+from app.core.fencing import WriteOutcome, complete, fail, heartbeat
 from app.db import ensure_indexes, make_client, wait_for_mongo
 from app.logsetup import setup_logging
+from app.worker.handlers import HANDLERS, PermanentError
 
 log = logging.getLogger("app.worker")
 
@@ -26,11 +31,21 @@ def make_worker_id(settings: Settings) -> str:
     return settings.worker_id or f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
 
 
+async def _quietly(task: "asyncio.Task[Any]") -> None:
+    """Wait for a task we have cancelled or no longer need, ignoring how it ended."""
+    try:
+        await task
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
 class Worker:
-    def __init__(self, db: AsyncDatabase, settings: Settings, worker_id: str) -> None:
+    def __init__(self, db: AsyncDatabase, settings: Settings, worker_id: str, rng: random.Random | None = None) -> None:
         self.db = db
         self.settings = settings
         self.worker_id = worker_id
+        self.rng = rng or random.Random()
+        self.lease_ms = int(settings.lease_seconds * 1000)
         self.stopping = asyncio.Event()
 
     def request_stop(self) -> None:
@@ -42,15 +57,109 @@ class Worker:
         log.info("worker=%s started", self.worker_id)
         while not self.stopping.is_set():
             try:
-                await self._idle()  # Phase 1: claim -> run handler -> fenced finish
+                if not await self.run_once():
+                    await self._idle()
+            except ClaimUncertain as exc:
+                log.warning("worker=%s claim commit uncertain (%s): handler NOT started", self.worker_id, exc)
             except PyMongoError as exc:
                 # Survive brief MongoDB outages instead of crashing for good.
-                log.warning("worker=%s db error (%s); backing off", self.worker_id, type(exc).__name__)
+                log.warning("worker=%s db error (%s: %s); backing off", self.worker_id, type(exc).__name__, exc)
+                await self._sleep(2.0)
+            except Exception:
+                log.exception("worker=%s unexpected error; continuing", self.worker_id)
                 await self._sleep(2.0)
         log.info("worker=%s stopped", self.worker_id)
 
+    async def run_once(self) -> bool:
+        """Claim at most one job and run it to a fenced outcome. False if nothing was ready."""
+        claim = await claim_next(self.db, self.settings, self.worker_id, self.rng)
+        if claim is None:
+            return False
+        await self.execute(claim)
+        return True
+
+    async def execute(self, claim: Claim) -> WriteOutcome:
+        job, token = claim.job, claim.token
+        job_id = job["_id"]
+        log.info(
+            "event=claimed worker=%s job=%s tenant=%s type=%s token=%s attempt=%s/%s",
+            self.worker_id, job_id, claim.tenant_id, job["type"], token, job["attempts"], job["max_attempts"],
+        )
+        # Start only after the commit is confirmed (claim_next returned) AND the lease is still valid.
+        first = await heartbeat(self.db, job_id, token, self.lease_ms)
+        if first is not WriteOutcome.OK:
+            log.warning("event=not_started worker=%s job=%s token=%s reason=%s", self.worker_id, job_id, token, first.value)
+            return first
+
+        handler = HANDLERS.get(job["type"])
+        if handler is None:
+            return await self._failed(claim, f"unknown job type {job['type']!r}", permanent=True)
+
+        timeout = float(job.get("timeout_seconds") or self.settings.default_timeout_seconds)
+        handler_task = asyncio.create_task(handler(job.get("payload") or {}))
+        heartbeat_task = asyncio.create_task(self._heartbeat_loop(job_id, token))
+        try:
+            done, _ = await asyncio.wait(
+                {handler_task, heartbeat_task}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+            if handler_task in done:
+                heartbeat_task.cancel()
+                await _quietly(heartbeat_task)
+                error = handler_task.exception()
+                if error is None:
+                    outcome = await complete(self.db, job_id, token, handler_task.result())
+                else:
+                    outcome = await self._failed(
+                        claim, f"{type(error).__name__}: {error}", permanent=isinstance(error, PermanentError)
+                    )
+            elif heartbeat_task in done:
+                # Lease lost or cancel requested: stop the handler and throw its work away.
+                handler_task.cancel()
+                await _quietly(handler_task)
+                outcome = heartbeat_task.result()
+            else:
+                # Time limit passed: stop renewing the lease and treat the run as failed.
+                handler_task.cancel()
+                heartbeat_task.cancel()
+                await _quietly(handler_task)
+                await _quietly(heartbeat_task)
+                outcome = await self._failed(claim, f"timed out after {timeout:g}s", permanent=False)
+        finally:
+            for task in (handler_task, heartbeat_task):
+                if not task.done():
+                    task.cancel()
+                    await _quietly(task)
+        level = logging.INFO if outcome is WriteOutcome.OK else logging.WARNING
+        log.log(level, "event=finished worker=%s job=%s token=%s write=%s", self.worker_id, job_id, token, outcome.value)
+        return outcome
+
+    async def _failed(self, claim: Claim, message: str, permanent: bool) -> WriteOutcome:
+        return await fail(self.db, claim.job, claim.token, message, self.worker_id, permanent, self.settings, self.rng)
+
+    async def _heartbeat_loop(self, job_id: Any, token: int) -> WriteOutcome:
+        """Renew the lease every HEARTBEAT_SECONDS. Returns only when the lease is lost or the job canceled.
+
+        Self-fence: if no renewal has succeeded for a full lease (monotonic clock), give up.
+        The lease must have expired by then, so nothing we could save would be accepted.
+        """
+        loop = asyncio.get_running_loop()
+        last_ok = loop.time()
+        while True:
+            await asyncio.sleep(self.settings.heartbeat_seconds)
+            try:
+                outcome = await heartbeat(self.db, job_id, token, self.lease_ms)
+            except PyMongoError as exc:
+                log.warning("event=heartbeat_error worker=%s job=%s err=%s", self.worker_id, job_id, type(exc).__name__)
+                if loop.time() - last_ok >= self.settings.lease_seconds:
+                    return WriteOutcome.LOST
+                continue
+            if outcome is not WriteOutcome.OK:
+                log.warning("event=heartbeat_rejected worker=%s job=%s token=%s reason=%s", self.worker_id, job_id, token, outcome.value)
+                return outcome
+            last_ok = loop.time()
+
     async def _idle(self) -> None:
-        await self._sleep(random.uniform(self.settings.idle_poll_min_seconds, self.settings.idle_poll_max_seconds))
+        await self._sleep(self.rng.uniform(self.settings.idle_poll_min_seconds, self.settings.idle_poll_max_seconds))
 
     async def _sleep(self, seconds: float) -> None:
         """Sleep, but wake immediately when a stop is requested."""

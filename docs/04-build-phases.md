@@ -55,12 +55,12 @@ minimum deliverable.
 - Worker loop: idle jitter, heartbeat task, monotonic timeout. Handlers `echo`, `sleep`, `fail`, `flaky`, plus `PermanentError`.
 
 **Gate**
-- [ ] **Compose demo:** `up --build`, then `POST /jobs {type:"echo"}` with a demo key, then poll `GET /jobs/{id}` → `succeeded`, result = payload
-- [ ] Bad key → 401; tenant A asking for B's job id → 404; invalid body → 422 in the envelope format
-- [ ] `explain()` of the claim query: IXSCAN on the partial index, **no SORT stage**, no COLLSCAN. Saved to `docs/explain-claim.json` (R2)
-- [ ] `$expr` + `$$NOW` in the fenced filters works (R8)
-- [ ] Smoke test passes in Docker: `docker compose run --rm tests pytest -q tests/test_smoke.py`
-- Docs: ARCHITECTURE §1–3 draft, DSA §6.1 with the explain() output
+- [x] **Compose demo:** `up --build`, then `POST /jobs {type:"echo"}` with a demo key, then poll `GET /jobs/{id}` → `succeeded`, result = payload
+- [x] Bad key → 401; tenant A asking for B's job id → 404; invalid body → 422 in the envelope format (tests + curl). Also found and fixed: DB outage → 503, not 500 (decision log #9)
+- [x] `explain()` of the claim query: IXSCAN on the partial index, **no SORT stage**, no COLLSCAN. Saved to `docs/explain-claim.json` (R2)
+- [x] `$expr` + `$$NOW` in the fenced filters works (R8, done in Phase 0)
+- [x] Smoke test passes in Docker: `docker compose run --rm tests pytest -q tests/test_phase1_walking_skeleton.py` (the file was named this instead of `test_smoke.py`)
+- [x] Docs: ARCHITECTURE §1–3 draft, DSA §6.1 with the explain() output
 
 ## Phase 2: Leases, fencing, recovery, retries, DLQ, cancel (35 min)
 **Build**

@@ -6,7 +6,7 @@ things the graders will test themselves.
 
 ## Hard rules (section 2)
 - [ ] Python 3.11+, FastAPI, Pydantic models for every request/response body, type hints everywhere
-- [ ] MongoDB is the ONLY shared state. No Redis / RabbitMQ / Kafka / Celery / job-queue libraries
+- [x] MongoDB is the ONLY shared state. No Redis / RabbitMQ / Kafka / Celery / job-queue libraries
 - [ ] Driver choice (async/sync) explained in README
 - [x] pytest for tests
 - [ ] Out of scope: signup, passwords, login, frontend
@@ -14,17 +14,17 @@ things the graders will test themselves.
 - [ ] 3-hour limit: submit honest-incomplete rather than claimed-complete
 
 ## Tenants (4.1)
-- [ ] `X-API-Key` header on every request; missing/wrong → **401** [TEST]
+- [x] `X-API-Key` header on every request; missing/wrong → **401** [TEST]
 - [x] ≥3 seeded tenants with different weights (1, 1, 3); keys listed in README
 - [ ] Tenant sees/changes only its own jobs, schedules, DLQ entries
-- [ ] Another tenant's job id → **404**, identical to a non-existent id [TEST]
+- [x] Another tenant's job id → **404**, identical to a non-existent id [TEST]
 - [x] API keys stored hashed
 
 ## Jobs (4.2)
-- [ ] Fields: id, tenant, type, payload (JSON ≤ 64 KB), priority, status, run time, attempts, max attempts, result/error, created/updated
+- [x] Fields: id, tenant, type, payload (JSON ≤ 64 KB), priority, status, run time, attempts, max attempts, result/error, created/updated
 - [ ] Priority 0–9; higher first inside a tenant; ties → longest-waiting first [TEST]
-- [ ] `run_at` (UTC) or `delay_seconds`; never starts before run time [TEST]
-- [ ] `max_attempts` 1–10, default 3
+- [ ] `run_at` (UTC) or `delay_seconds`; never starts before run time [TEST] — partly: `test_delay__…` covers `delay_seconds`; explicit future `run_at` untested
+- [x] `max_attempts` 1–10, default 3
 - [ ] Statuses: `blocked`, `pending`, `running`, `succeeded`, `dead`, `canceled`
 
 ## API (4.3)
@@ -37,10 +37,10 @@ things the graders will test themselves.
 - [ ] `GET /dlq`, `POST /dlq/{id}/replay`
 - [ ] `GET /stats` (counts by status), `GET /health` (API + DB up)
 - [ ] `POST /workflows` (from 5.5)
-- [ ] Bad input → **422** with clear message; one consistent error format
+- [x] Bad input → **422** with clear message; one consistent error format
 
 ## Workers (4.4)
-- [ ] Separate process (not a thread in the API); loop: claim → run → record
+- [x] Separate process (not a thread in the API); loop: claim → run → record
 - [ ] Heartbeat renews lease on a timer while running
 - [ ] Built-in types: `echo`, `sleep`, `fail`, `flaky`
 - [ ] SIGTERM: stop claiming; finish current job OR give the lease back cleanly
@@ -58,8 +58,8 @@ things the graders will test themselves.
 
 ## 5.1 Lease-based claiming
 - [ ] Two workers never hold the same job, even under a burst [TEST: 50 concurrent claimers]
-- [ ] Claim is ONE atomic DB operation — never read-then-update (graders look for this in the AI history)
-- [ ] Default lease 30 s; heartbeat ≈ lease/3; both are settings
+- [x] Claim is ONE atomic DB operation — never read-then-update (graders look for this in the AI history)
+- [x] Default lease 30 s; heartbeat ≈ lease/3; both are settings
 - [ ] Expired lease → claimable again, with NO separate cleanup job, works with one worker alive [TEST]
 - [ ] Every claim = one attempt; a job that keeps killing workers ends in DLQ
 - [ ] All lease times from the DB server clock; worker clock may be off by ±60 s [TEST]
@@ -68,8 +68,8 @@ things the graders will test themselves.
 - [ ] README states: at-least-once execution, at-most-one saved result, what that means for handler authors
 
 ## 5.2 Fencing tokens
-- [ ] Per-job counter, +1 atomically on each claim, value returned to worker
-- [ ] Heartbeat, success, failure, result writes all carry (job id, token); checked inside the same update
+- [x] Per-job counter, +1 atomically on each claim, value returned to worker
+- [ ] Heartbeat, success, failure, result writes all carry (job id, token); checked inside the same update — partly: all go through `_fenced_write`; rejection proven for heartbeat only (zombie test in Phase 2)
 - [ ] Mismatch → nothing written, worker told it lost the lease; worker stops and discards result
 - [ ] Token only grows — across retries AND DLQ replays
 - [ ] Zombie case: A(token 1) frozen → B(token 2) finishes → A's writes rejected, B's result kept [TEST]
@@ -86,8 +86,8 @@ things the graders will test themselves.
 
 ## 5.4 Retries / backoff / DLQ
 - [ ] Failure = handler error, timeout, or lease expiry; attempts left → `pending` with new run time
-- [ ] Delay before attempt N+1 = `min(cap, base × 2^(N-1))` × jitter in [0.5, 1.0]; base 2 s, cap 300 s; all three are settings [TEST]
-- [ ] `PermanentError` → DLQ immediately [TEST]
+- [ ] Delay before attempt N+1 = `min(cap, base × 2^(N-1))` × jitter in [0.5, 1.0]; base 2 s, cap 300 s; all three are settings [TEST] — partly: first-retry range tested; growth and cap untested
+- [x] `PermanentError` → DLQ immediately [TEST]
 - [ ] `timeout_seconds` (default 300): worker stops renewing, run counts as failed
 - [ ] Attempts exhausted → `dead`; keep last 10 errors (time, worker id, attempt, message)
 - [ ] Replay: dead → pending, attempts = 0, history kept, token keeps growing [TEST]
@@ -103,14 +103,14 @@ things the graders will test themselves.
 - [ ] Cascade-canceled job records which parent caused it
 
 ## 6 DSA (DSA.md or README section)
-- [ ] 6.1 Heap vs index choice; exact order + index key; big-O for add / claim / reclaim (in terms of tenants & waiting jobs); **explain() output pasted**; (if heap: 3-worker consistency story)
+- [x] 6.1 Heap vs index choice; exact order + index key; big-O for add / claim / reclaim (in terms of tenants & waiting jobs); **explain() output pasted**; (if heap: 3-worker consistency story)
 - [ ] 6.2 Topological sort / cycle detection with loop path; O(V+E); cascade dedupe + termination; named child-lookup index
 - [ ] 6.3 Fair queueing: how it picks (worked example 1,1,3), why proportional, no-banked-credit mechanism, atomic shared-state update + concurrent-update behavior, cost per decision vs O(T)
 
 ## 7 Docker
 - [ ] One command from a clean clone (e.g. `docker compose up --build`) in README
 - [x] Starts: MongoDB (self-initialized single-node replica set if transactions), API :8000 with healthcheck, 3 worker containers with own ids, one-shot idempotent seed
-- [ ] API + workers wait for healthy Mongo AND survive brief Mongo outages
+- [x] API + workers wait for healthy Mongo AND survive brief Mongo outages
 - [x] No secrets in images/committed files; `.env.example` + copy instructions
 - [x] Non-root user, small base image, `.dockerignore`
 - [x] Named volume for Mongo data
@@ -128,7 +128,7 @@ things the graders will test themselves.
 - [ ] README: map test file → requirement; list tests that might be flaky
 
 ## 9 ARCHITECTURE doc (2–3 pages, ≥1 diagram, written while building)
-- [ ] 1 Parts & flow  - [ ] 2 Data model + indexes + where fairness lives  - [ ] 3 The exact claim op; lost reply
+- [x] 1 Parts & flow  - [x] 2 Data model + indexes + where fairness lives  - [x] 3 The exact claim op; lost reply (lost-reply paths not fault-injected yet)
 - [ ] 4 Lease timeline + zombie walkthrough + where token is checked  - [ ] 5 Time sources
 - [ ] 6 Fairness in plain words + DB cost  - [ ] 7 Retries & DLQ  - [ ] 8 DAG & cascade
 - [ ] 9 Failure halfway: worker dies mid-job / API dies after save / workflow half-created / cron dies mid-tick

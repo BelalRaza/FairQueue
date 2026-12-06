@@ -1,0 +1,274 @@
+{
+  "what": "explain(executionStats) of the claim findAndModify in app/core/claim.py",
+  "dataset": {
+    "jobs": 200000,
+    "tenants": 3,
+    "by_kind": {
+      "succeeded": 79781,
+      "pending_ready": 60082,
+      "pending_future": 30234,
+      "running": 9971,
+      "dead": 10008,
+      "canceled": 9924
+    }
+  },
+  "claim": {
+    "filter": {
+      "tenant_id": "alpha",
+      "status": "pending",
+      "run_at": {
+        "$lte": "2026-12-06 05:17:21.065000+00:00"
+      }
+    },
+    "sort": {
+      "priority": -1,
+      "run_at": 1,
+      "_id": 1
+    }
+  },
+  "chosen_literal_db_now": {
+    "stages": [
+      "UPDATE",
+      "LIMIT",
+      "FETCH",
+      "IXSCAN"
+    ],
+    "index_used": [
+      "claim_pending"
+    ],
+    "index_bounds": [
+      {
+        "tenant_id": [
+          "[\"alpha\", \"alpha\"]"
+        ],
+        "priority": [
+          "[MaxKey, MinKey]"
+        ],
+        "run_at": [
+          "[new Date(-9223372036854775808), new Date(1796534241065)]"
+        ],
+        "_id": [
+          "[MinKey, MaxKey]"
+        ]
+      }
+    ],
+    "has_sort_stage": false,
+    "has_collscan": false,
+    "keys_examined": 1,
+    "docs_examined": 1,
+    "n_returned": 1,
+    "execution_ms": 0
+  },
+  "alternative_expr_dollar_now": {
+    "stages": [
+      "UPDATE",
+      "LIMIT",
+      "FETCH",
+      "IXSCAN"
+    ],
+    "index_used": [
+      "claim_pending"
+    ],
+    "index_bounds": [
+      {
+        "tenant_id": [
+          "[\"alpha\", \"alpha\"]"
+        ],
+        "priority": [
+          "[MaxKey, MinKey]"
+        ],
+        "run_at": [
+          "[MinKey, new Date(1796534244445)]"
+        ],
+        "_id": [
+          "[MinKey, MaxKey]"
+        ]
+      }
+    ],
+    "has_sort_stage": false,
+    "has_collscan": false,
+    "keys_examined": 1,
+    "docs_examined": 1,
+    "n_returned": 1,
+    "execution_ms": 0
+  },
+  "worst_case_20000_delayed_at_priorities_1_to_9_one_ready_at_0": {
+    "stages": [
+      "UPDATE",
+      "LIMIT",
+      "FETCH",
+      "IXSCAN"
+    ],
+    "index_used": [
+      "claim_pending"
+    ],
+    "index_bounds": [
+      {
+        "tenant_id": [
+          "[\"worst\", \"worst\"]"
+        ],
+        "priority": [
+          "[MaxKey, MinKey]"
+        ],
+        "run_at": [
+          "[new Date(-9223372036854775808), new Date(1796534241065)]"
+        ],
+        "_id": [
+          "[MinKey, MaxKey]"
+        ]
+      }
+    ],
+    "has_sort_stage": false,
+    "has_collscan": false,
+    "keys_examined": 10,
+    "docs_examined": 1,
+    "n_returned": 1,
+    "execution_ms": 0
+  },
+  "raw_chosen": {
+    "winningPlan": {
+      "stage": "UPDATE",
+      "inputStage": {
+        "stage": "LIMIT",
+        "limitAmount": 1,
+        "inputStage": {
+          "stage": "FETCH",
+          "inputStage": {
+            "stage": "IXSCAN",
+            "keyPattern": {
+              "tenant_id": 1,
+              "priority": -1,
+              "run_at": 1,
+              "_id": 1
+            },
+            "indexName": "claim_pending",
+            "isMultiKey": false,
+            "multiKeyPaths": {
+              "tenant_id": [],
+              "priority": [],
+              "run_at": [],
+              "_id": []
+            },
+            "isUnique": false,
+            "isSparse": false,
+            "isPartial": true,
+            "indexVersion": 2,
+            "direction": "forward",
+            "indexBounds": {
+              "tenant_id": [
+                "[\"alpha\", \"alpha\"]"
+              ],
+              "priority": [
+                "[MaxKey, MinKey]"
+              ],
+              "run_at": [
+                "[new Date(-9223372036854775808), new Date(1796534241065)]"
+              ],
+              "_id": [
+                "[MinKey, MaxKey]"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "executionStats": {
+      "executionSuccess": true,
+      "nReturned": 1,
+      "executionTimeMillis": 0,
+      "totalKeysExamined": 1,
+      "totalDocsExamined": 1,
+      "executionStages": {
+        "stage": "UPDATE",
+        "nReturned": 1,
+        "executionTimeMillisEstimate": 0,
+        "works": 2,
+        "advanced": 1,
+        "needTime": 0,
+        "needYield": 0,
+        "saveState": 0,
+        "restoreState": 0,
+        "isEOF": 1,
+        "nMatched": 1,
+        "nWouldModify": 1,
+        "nWouldUpsert": 0,
+        "inputStage": {
+          "stage": "LIMIT",
+          "nReturned": 1,
+          "executionTimeMillisEstimate": 0,
+          "works": 1,
+          "advanced": 1,
+          "needTime": 0,
+          "needYield": 0,
+          "saveState": 1,
+          "restoreState": 1,
+          "isEOF": 1,
+          "limitAmount": 1,
+          "inputStage": {
+            "stage": "FETCH",
+            "nReturned": 1,
+            "executionTimeMillisEstimate": 0,
+            "works": 1,
+            "advanced": 1,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 1,
+            "restoreState": 1,
+            "isEOF": 0,
+            "docsExamined": 1,
+            "alreadyHasObj": 0,
+            "inputStage": {
+              "stage": "IXSCAN",
+              "nReturned": 1,
+              "executionTimeMillisEstimate": 0,
+              "works": 1,
+              "advanced": 1,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 1,
+              "restoreState": 1,
+              "isEOF": 0,
+              "keyPattern": {
+                "tenant_id": 1,
+                "priority": -1,
+                "run_at": 1,
+                "_id": 1
+              },
+              "indexName": "claim_pending",
+              "isMultiKey": false,
+              "multiKeyPaths": {
+                "tenant_id": [],
+                "priority": [],
+                "run_at": [],
+                "_id": []
+              },
+              "isUnique": false,
+              "isSparse": false,
+              "isPartial": true,
+              "indexVersion": 2,
+              "direction": "forward",
+              "indexBounds": {
+                "tenant_id": [
+                  "[\"alpha\", \"alpha\"]"
+                ],
+                "priority": [
+                  "[MaxKey, MinKey]"
+                ],
+                "run_at": [
+                  "[new Date(-9223372036854775808), new Date(1796534241065)]"
+                ],
+                "_id": [
+                  "[MinKey, MaxKey]"
+                ]
+              },
+              "keysExamined": 1,
+              "seeks": 1,
+              "dupsTested": 0,
+              "dupsDropped": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}
